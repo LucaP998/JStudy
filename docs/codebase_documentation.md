@@ -401,6 +401,12 @@ No JSON schema is used: the plain-text `result` is stored as the answer. The pag
      - Man: one random voice from `MALE`.
      - Woman: one random voice from `FEMALE`.
    - Furigana markup is stripped (`plain`).
+   - `fix_interjections` reshapes ううん ("no": two beats, pitch dip) in the audio query; VOICEVOX reads it
+     like うん ("yes").
+   - うーん is banned from listening scripts: VOICEVOX can't say it naturally (it sounds like "う、うん" =
+     yes). The prompt says so, and `strip_hmm` removes any that slip through when sets are saved.
+   - `AUDIO_FIX` is stored as `data.audio_fix`; bumping it re-records the sets that contain ううん
+     (`rerecord_audio`).
    - When the options are only heard (`audio_options`), they're read out at the end ("いち … に …").
 3. Each segment gets an `/audio_query`. The whole set is then slowed or sped up by one factor
    (`speedScale`) so the speakers talk at `LEVEL_RATE[level]` mora per second (the measured averages of
@@ -415,7 +421,9 @@ No JSON schema is used: the plain-text `result` is stored as the answer. The pag
 7. `data.audio_rate` records the speed used. `rerecord_audio` re-records sets whose rate doesn't match
    `LEVEL_RATE` (or that lack `option_times`), a few per idle pass, as `set<ID>-r<rate×100>.mp3`: a new
    name because browsers cache audio for a year. The old file stays in `data/audio` until removed by
-   hand. So changing `LEVEL_RATE` re-records every set of that level by itself.
+   hand. A re-recording never reuses a file name (adds `-2`, `-3`…). `data.rerecord = true` forces one.
+   So changing `LEVEL_RATE` re-records every set of that level by itself. Only sets the app can still show are
+   redone (`reachable_sets`: unseen, still reviewable, or in a mock/cram); old answered ones keep their audio.
 
 ---
 
@@ -490,7 +498,8 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
 
 - `$`: `querySelector`.
 - `esc`: HTML-escape.
-- `jp`: escape plus the markup: ruby, 【 】 underline, `**bold**`.
+- `jp`: escape plus the markup: ruby, 【 】 underline, `**bold**`. `fixRuby` first repairs furigana slips
+  (`漢字[|かんじ]`, `漢字[かんじ]`); the worker does the same before saving a set (`fix_ruby`).
 - `api(path, body?)`: GET, or POST with a JSON body.
 - `toast`: a short pop-up message.
 

@@ -135,7 +135,8 @@ Subtypes (exact name as the subtype field):""",
     "listening": """Category: 聴解 (listening). The student hears `script` as audio (VOICEVOX TTS) and does NOT
 see it until after answering. Script lines: speaker "N" = exam narrator, "M" = man, "F" = woman.
 Natural spoken Japanese for the level (casual forms between friends, polite forms at work and
-shops, fillers like えっと, あのう, そうですね), realistic distractors (plans that change during
+shops, fillers like えっと, あのう, そうですね; never うーん, which the voice engine can't say naturally:
+use えっと or そうだなあ instead), realistic distractors (plans that change during
 the conversation, things mentioned but not the answer). Each set has ONE item; its `question` is
 the question as the narrator says it (for 即時応答: 「[最|もっと]もよい[返事|へんじ]を[選|えら]んでください。」).
 Subtypes (exact name as the subtype field):""",
@@ -656,7 +657,12 @@ def run_job(conn, job):
         # Re-read: a mock that ended meanwhile turns its jobs into normal ones.
         origin = conn.execute("SELECT origin FROM jobs WHERE id = ?", (job["id"],)).fetchone()[0]
         for s in good[:remaining]:
-            data = {k: s.get(k) for k in ("passage", "script", "items") if s.get(k)}
+            if cat == "listening":
+                for line in s["script"]:
+                    line["text"] = strip_hmm(line["text"])
+                if s["items"][0].get("audio_options"):
+                    s["items"][0]["options"] = [strip_hmm(o) for o in s["items"][0]["options"]]
+            data = fix_ruby({k: s.get(k) for k in ("passage", "script", "items") if s.get(k)})
             conn.execute(
                 "INSERT INTO sets (level, category, subtype, target, data, origin, job_id, cram_id, status) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -749,6 +755,47 @@ def synth(query, speaker):
         return w.getparams(), w.readframes(w.getnframes())
 
 
+UUN = re.compile("ううん")
+AUDIO_FIX = 4     # bump when the pronunciation fixes change; rerecord_audio re-records the sets affected
+
+
+def fix_interjections(query, text):
+    """VOICEVOX reads ううん ("no") as one short flat sound, just like うん ("yes"). Give it its usual
+    shape: two distinct beats, the pitch dipping on the second one."""
+    words = UUN.findall(text)
+    phrases = [p for p in query["accent_phrases"] if [m["text"] for m in p["moras"][:3]] == ["ウ", "ウ", "ン"]]
+    for word, p in zip(words, phrases):
+        if word != "ううん":
+            continue
+        u1, u2, n = p["moras"][:3]
+        base = u1["pitch"] or 5.5
+        for m, pitch, length in ((u1, base + 0.15, 0.14), (u2, base - 0.3, 0.14), (n, base - 0.05, 0.22)):
+            m["pitch"], m["vowel_length"] = pitch, length
+    return query
+
+
+RUBY_SLIP = re.compile(r"([\u4e00-\u9fff々〆ヶ]+)\[\|?([ぁ-ゖー]+)\]")
+
+
+def fix_ruby(x):
+    """Repair furigana slips in every string of a set: 漢字[|かんじ] or 漢字[かんじ] -> [漢字|かんじ];
+    a stray [|…] with no kanji before it is dropped. The page would show them as raw text."""
+    if isinstance(x, str):
+        return re.sub(r"\[\|[^\]]*\]", "", RUBY_SLIP.sub(r"[\1|\2]", x))
+    if isinstance(x, list):
+        return [fix_ruby(v) for v in x]
+    if isinstance(x, dict):
+        return {k: fix_ruby(v) for k, v in x.items()}
+    return x
+
+
+def strip_hmm(text):
+    """Remove うーん (thinking) from a listening line: VOICEVOX can't say it naturally (it sounds like
+    "う、うん" = yes), so listening scripts don't use it."""
+    out = re.sub(r"う[ー〜～]+ん[とー]?[、。…,！!？?\s　]*", "", text)
+    return out if re.search(r"\w", plain(out)) else "そうだなあ。"
+
+
 def speech_rate(queries):
     """Mora per second of these audio queries at speed 1.0 (pauses inside a line included)."""
     moras = secs = 0
@@ -795,7 +842,7 @@ def make_audio(set_row, name=None):
     number word to the end of the option), else None; rate is the target mora/s used."""
     s = {**json.loads(set_row["data"]), "subtype": set_row["subtype"]}
     segs = audio_segments(s)
-    queries = [audio_query(text, speaker) for speaker, text, _, _ in segs]
+    queries = [fix_interjections(audio_query(text, speaker), text) for speaker, text, _, _ in segs]
     # one speed factor for the whole set, from the speakers' lines (not the narrator's), so the
     # natural differences between lines and speakers stay
     rate = LEVEL_RATE.get(set_row["level"], LEVEL_RATE["N1"])
@@ -807,7 +854,7 @@ def make_audio(set_row, name=None):
         q["speedScale"] = scale
         p, f = synth(q, speaker)
         params = params or p
-        frames += [f, b"\0" * int(p.framerate * p.sampwidth * p.nchannels * pause)]
+        frames += [f, b"\0" * (int(p.framerate * pause) * p.sampwidth * p.nchannels)]
         length = len(f) / (p.framerate * p.sampwidth * p.nchannels)
         if opt is not None:
             spans.setdefault(opt, [round(t, 2), 0])[1] = round(t + length, 2)
@@ -833,6 +880,8 @@ def with_audio_info(data_json, times, rate):
     else:
         data["items"][0].pop("option_times", None)
     data["audio_rate"] = rate
+    data["audio_fix"] = AUDIO_FIX
+    data.pop("rerecord", None)
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -857,24 +906,45 @@ def make_pending_audio(conn):
     set_meta(conn, "engine_used", datetime.now().strftime(TIME_FMT))
 
 
+def reachable_sets(conn):
+    """Ids of the listening sets the app can still show: not answered yet, able to come back as a
+    review (missed and not dropped), or part of a mock or cram (their results pages play the audio)."""
+    ids = {r[0] for r in conn.execute(
+        """SELECT id FROM sets WHERE category = 'listening' AND (
+               id NOT IN (SELECT set_id FROM answers) OR cram_id IS NOT NULL
+               OR (NOT no_review AND id IN (SELECT set_id FROM answers WHERE NOT correct OR unsure)))""")}
+    for (plan,) in conn.execute("SELECT plan FROM mocks"):
+        for slot in json.loads(plan):
+            ids.update(slot.get("set_ids", []))
+    return ids
+
+
 def rerecord_audio(conn, limit=3):
     """Listening sets recorded at another speed than their level's LEVEL_RATE (or before option_times
     existed): record them again, a few per idle pass. New file name with the rate in it, because browsers
-    cache audio for a year. The old file stays in data/audio (unused) until removed by hand."""
+    cache audio for a year. The old file stays in data/audio (unused) until removed by hand.
+    Only sets the student can still reach are redone (reachable_sets); the rest keep their old audio."""
     todo = []
+    reach = reachable_sets(conn)
     for r in conn.execute("SELECT * FROM sets WHERE audio IS NOT NULL AND category = 'listening' ORDER BY id"):
+        if r["id"] not in reach:
+            continue
         data = json.loads(r["data"])
         it = data["items"][0]
-        if data.get("audio_rate") != LEVEL_RATE.get(r["level"]) or (it.get("audio_options") and not it.get("option_times")):
+        if data.get("audio_rate") != LEVEL_RATE.get(r["level"]) or (it.get("audio_options") and not it.get("option_times")) \
+                or (data.get("audio_fix", 1) < AUDIO_FIX and UUN.search(r["data"])) or data.get("rerecord"):
             todo.append(r)
     if not todo:
         return
     ensure_engine(conn)
     for r in todo[:limit]:
-        set_meta(conn, "worker_note", f"Re-recording listening audio at exam speed ({len(todo)} left)…")
+        set_meta(conn, "worker_note", f"Re-recording listening audio ({len(todo)} left)…")
         try:
             rate = LEVEL_RATE.get(r["level"], LEVEL_RATE["N1"])
-            name, times, rate = make_audio(r, f"set{r['id']}-r{round(rate * 100)}.mp3")
+            name, n = f"set{r['id']}-r{round(rate * 100)}-a{AUDIO_FIX}", 1
+            while (AUDIO_DIR / f"{name}{f'-{n}' if n > 1 else ''}.mp3").exists():   # never reuse a name: browsers cache it
+                n += 1
+            name, times, rate = make_audio(r, f"{name}{f'-{n}' if n > 1 else ''}.mp3")
             conn.execute("UPDATE sets SET audio = ?, data = ? WHERE id = ?",
                          (name, with_audio_info(r["data"], times, rate), r["id"]))
             log(f"audio for set {r['id']} re-recorded at {rate} mora/s")

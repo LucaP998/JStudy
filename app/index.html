@@ -262,8 +262,11 @@ tr.running td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 const CATS = {vocab: "語彙", grammar: "文法", order: "組み立て", textgrammar: "文章の文法", reading: "読解", listening: "聴解"};
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
-// [漢字|かんじ] → <ruby>, 【word】 → underlined
-const jp = s => esc(s).replace(/\[([^|\]]+)\|([^\]]+)\]/g, "<ruby>$1<rt>$2</rt></ruby>")
+// [漢字|かんじ] → <ruby>, 【word】 → underlined. Slips like 漢字[|かんじ] or 漢字[かんじ] are repaired first
+// (the kanji just before the brackets become the base); a stray [|…] with no kanji before it is dropped.
+const KANJI = "\\u4e00-\\u9fff々〆ヶ";
+const fixRuby = s => s.replace(new RegExp(`([${KANJI}]+)\\[\\|?([ぁ-ゖー]+)\\]`, "g"), "[$1|$2]").replace(/\[\|[^\]]*\]/g, "");
+const jp = s => esc(fixRuby(String(s ?? ""))).replace(/\[([^|\]]+)\|([^\]]+)\]/g, "<ruby>$1<rt>$2</rt></ruby>")
                       .replace(/【([^】]*)】/g, '<span class="u">$1</span>')
                       .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
 // 文章の文法 blanks （1）…（5）: boxed so they stand out, the one the current question asks about filled in.
@@ -749,8 +752,11 @@ function duration(n) {
 // are not counted. Paused = no answering. Hiding it while paused resumes it.
 const mtFmt = ms => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = String(t % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${s2}` : `${m}:${s2}`; };
+// A mock's timer key: id + start time. A discarded mock is deleted, so the next one can get the same id.
+const mtKey = m => `${m.id}@${m.created_at}`;
 function mtState(id) {
   let t = {}; try { t = JSON.parse(localStorage.mockTimer || "{}"); } catch (e) {}
+  if (typeof t.id === "number" && id?.startsWith(`${t.id}@`)) t.id = id;   // timers saved before keys had the start time
   if (id !== undefined && t.id !== id) t = {id, total: 0, q: 0, qkey: null, paused: false, last: null};
   return t;
 }
@@ -761,7 +767,7 @@ function mtTick() {
   const now = Date.now();
   let t = mtState();
   if (!mtActive()) { if (t.last) { t.last = null; mtSave(t); } return; }
-  t = mtState(mk.data.mock.id);
+  t = mtState(mtKey(mk.data.mock));
   if (mk.key && t.qkey !== mk.key) { t.qkey = mk.key; t.q = 0; }
   if (!t.paused && t.last) { const d = Math.min(now - t.last, 300000); t.total += d; t.q += d; }
   t.last = now; mtSave(t);
@@ -769,10 +775,10 @@ function mtTick() {
   if (el && !mtHidden()) { $("#mtTotal").textContent = mtFmt(t.total); $("#mtQ").textContent = mtFmt(t.q); }
 }
 setInterval(mtTick, 1000);
-const mtPaused = () => mk.data?.mock && mtState().id === mk.data.mock.id && mtState().paused && !mtHidden();
+const mtPaused = () => mk.data?.mock && mtState().id === mtKey(mk.data.mock) && mtState().paused && !mtHidden();
 function mtHtml() {
   if (mtHidden()) return `<span class="mtimer" id="mockTimer"><button class="small" id="mtShow" title="Show the timer">⏱ show</button></span>`;
-  const t = mtState(mk.data.mock.id);
+  const t = mtState(mtKey(mk.data.mock));
   return `<span class="mtimer" id="mockTimer">⏱ <b id="mtTotal">${mtFmt(t.total)}</b> · this question <b id="mtQ">${mtFmt(mk.key && t.qkey !== mk.key ? 0 : t.q)}</b>
     <button class="small" id="mtPause" title="Pause for a break">${t.paused ? "▶ resume" : "⏸ pause"}</button>
     <button class="small" id="mtHide" title="Hide the timer">hide</button></span>`;
@@ -781,13 +787,13 @@ function mtBind() {
   const card = $("#mockTimer")?.closest(".card");
   const sync = () => { card?.classList.toggle("paused", !!mtPaused()); };
   $("#mtPause") && ($("#mtPause").onclick = () => {
-    const t = mtState(mk.data.mock.id); t.paused = !t.paused; t.last = Date.now(); mtSave(t);
+    const t = mtState(mtKey(mk.data.mock)); t.paused = !t.paused; t.last = Date.now(); mtSave(t);
     $("#mtPause").textContent = t.paused ? "▶ resume" : "⏸ pause";
     if (t.paused) document.querySelectorAll("audio").forEach(a => a.pause());
     sync();
   });
   $("#mtHide") && ($("#mtHide").onclick = () => {
-    const t = mtState(mk.data.mock.id); t.paused = false; mtSave(t);   // hiding a paused timer resumes it
+    const t = mtState(mtKey(mk.data.mock)); t.paused = false; mtSave(t);   // hiding a paused timer resumes it
     localStorage.mockTimerHidden = "1"; $("#mockTimer").outerHTML = mtHtml(); mtBind();
   });
   $("#mtShow") && ($("#mtShow").onclick = () => {
@@ -962,7 +968,7 @@ function renderMockResult(r) {
   $("#main").innerHTML = `<div class="card"><div class="meta"><span class="tag">📝 ${r.level} ${r.size} mock</span><span>${esc((r.finished_at || "").slice(0, 16))}</span>
       <button class="link" id="backBtn" style="margin-left:auto">← mocks</button></div>
     <h2>Real exam estimate: ${est.total ?? "–"} / ${maxTotal} ${verdict(est)}</h2>
-    ${mtState().id === r.id && mtState().total > 0 ? `<p class="muted">⏱ Time: ${mtFmt(mtState().total)} (breaks not counted)</p>` : ""}
+    ${mtState().id === mtKey(r) && mtState().total > 0 ? `<p class="muted">⏱ Time: ${mtFmt(mtState().total)} (breaks not counted)</p>` : ""}
     <div class="sec">${SECTIONS.map(x => { const v = r.sections[x], p = pctOf(v);
       return `<div class="kpi"><div class="v">${est.pts[x] ?? "–"}<small>/${sc.max[x]}</small></div><div class="l">${x}</div><div class="l">${v ? `${v.correct}/${v.total} right` : "&nbsp;"}</div>${accBar(p)}</div>`; }).join("")}</div>
     <p class="muted">Raw score ${all.correct} / ${all.total} (${pctOf(all) ?? "–"}%). The estimate scales each section to its official
