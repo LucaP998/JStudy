@@ -136,6 +136,46 @@ the question as the narrator says it (for 即時応答: 「[最|もっと]もよ
 Subtypes (exact name as the subtype field):""",
 }
 
+# Passages (reading, text grammar). Each Claude call starts fresh and drifts back to the same few
+# stories ("I stopped looking at my phone", "a kind stranger showed me the way"), so every set gets
+# a topic area and a kind of text picked here at random, like the variety of real JLPT papers.
+PASSAGE_CATEGORIES = ("reading", "textgrammar")
+RECENT_PASSAGES = 15                      # recent passages shown to Claude as "don't write these again"
+TOPICS = [
+    "animals or pets", "plants, trees or gardening", "weather, seasons or climate", "the human body or sleep",
+    "food, cooking or eating habits", "a traditional Japanese custom or festival", "language or words",
+    "a hobby (music, sport, crafts, games…)", "school, studying or exams", "a part-time job or the workplace",
+    "a company, shop or product", "money, saving or prices", "housing, neighbours or the local community",
+    "transport, roads or cycling", "travel or tourism", "health, exercise or a doctor's advice",
+    "a research finding or survey result", "how something works or how it is made", "history of an everyday object",
+    "children, parents or grandparents", "friendship or a misunderstanding between people", "shopping or advertising",
+    "the environment, waste or recycling", "a town, village or region of Japan", "museums, libraries or public services",
+    "rules, manners or etiquette", "time, schedules or being late", "colours, shapes or design",
+    "memory, habits or how people learn", "jobs and careers", "volunteering or helping others",
+    "an event, competition or club", "the news, media or a TV programme", "science in daily life",
+]
+TEXT_TYPES = [   # for 内容理解 (中文/長文) and similar essay-type passages; 説明文 twice = more often
+    "説明文: explains a fact, custom, research result or how something works, in a neutral tone (no personal story)",
+    "説明文: explains a fact, custom, research result or how something works, in a neutral tone (no personal story)",
+    "随筆: the writer's own experience and what they came to think about it",
+    "意見文: the writer argues an opinion with reasons and examples",
+    "a column or letter written to readers of a magazine or newsletter, giving information or advice",
+]
+# Listening: a scene per set (who talks, where). Work and school are listed twice because real papers
+# use them most, but not for every dialogue.
+LISTENING_SCENES = [
+    "at work: colleagues, or a boss and a staff member", "at work: colleagues, or a boss and a staff member",
+    "at a university or school: students, or a teacher and a student",
+    "at a university or school: students, or a teacher and a student",
+    "at home: family members (couple, parent and child, siblings)", "two friends making plans or chatting",
+    "a shop, restaurant or hair salon: staff and a customer", "a phone call (to a shop, clinic, hotel, office or friend)",
+    "a station, airport or travel information desk", "a hospital, clinic or pharmacy",
+    "a city office, post office, bank or library counter", "neighbours, or someone and their landlord",
+    "a club, sports team, class or hobby group", "a hotel, inn or tourist spot",
+    "a part-time job: the manager and a worker", "an announcement, radio or TV talk, guide or speech to a group",
+]
+VARIED_CATEGORIES = PASSAGE_CATEGORIES + ("listening",)
+
 SCHEMA_JSON = {
     "type": "object",
     "properties": {"sets": {"type": "array", "items": {
@@ -446,6 +486,44 @@ def recent_mistakes(conn, level, category):
     return out
 
 
+def variety_briefs(conn, level, category, n):
+    """Prompt section that gives every passage or listening set its own random topic area (plus a kind of
+    text, or a scene), and lists the recent ones so their stories, themes and lessons are not written again."""
+    lines = []
+    for i, topic in enumerate(random.sample(TOPICS, min(n, len(TOPICS))), 1):
+        if category == "reading":
+            extra = f"; if it is an essay-type passage (中文, 長文 and similar): {random.choice(TEXT_TYPES)}"
+        elif category == "listening":
+            extra = f"; scene: {random.choice(LISTENING_SCENES)}"
+        else:
+            extra = ""
+        lines.append(f"- Set {i}: topic area 「{topic}」{extra}")
+    if category == "listening":
+        how = ("Set each conversation in its scene and let it be about its topic area (for 即時応答, the one line "
+               "fits the scene). Vary the speakers' relationship and politeness the way real papers do.")
+    else:
+        how = ("Write each set about its topic area. Notices, emails, memos and information sheets keep their own "
+               "forms, about that topic. Not every text needs a personal story or a life lesson.")
+    out = ("# Topic of each set (required, for variety like real JLPT papers)\n" + "\n".join(lines) + "\n" + how
+           + " Stay at the difficulty of the level and choose a concrete, fresh angle. Avoid overused stock plots: "
+             "a kind stranger helping someone who is lost, \"I stopped looking at my smartphone and noticed the "
+             "world\", paper vs digital, \"I started a new hobby last year\". Vary names of people, towns, shops and "
+             "organisations too (not always the same みどり市, さくら区 or 田中さん).")
+    recent = []
+    for r in conn.execute("SELECT target, data FROM sets WHERE level = ? AND category = ? ORDER BY id DESC LIMIT ?",
+                          (level, category, RECENT_PASSAGES)):
+        d = json.loads(r["data"])
+        if category == "listening":
+            text = " / ".join(l["text"] for l in d.get("script") or [] if l.get("speaker") != "N")
+        else:
+            text = d.get("passage") or ""
+        recent.append(f"- {r['target']}: {plain(text).replace(chr(10), ' ')[:90]}…")
+    if recent:
+        out += (f"\n\n# Recent {'conversations' if category == 'listening' else 'passages'} (do NOT write another "
+                "one with a similar story, situation, theme or conclusion)\n" + "\n".join(recent))
+    return out
+
+
 def build_prompt(conn, level, category, n, focus):
     targets = [r[0] for r in conn.execute(
         "SELECT target FROM sets WHERE level = ? AND category = ? AND target IS NOT NULL ORDER BY id DESC LIMIT ?",
@@ -467,6 +545,8 @@ def build_prompt(conn, level, category, n, focus):
         parts.append("# Targets already used recently: do NOT use any of these as a target again (only exception: "
                      "a word from the mistakes list above, once). Never use the same target twice in one batch.\n"
                      + "、".join(dict.fromkeys(targets)))
+    if category in VARIED_CATEGORIES:
+        parts.append(variety_briefs(conn, level, category, n))
     if focus:
         parts.append(f"# The student asked for this focus (follow it)\n{focus}")
     parts.append(f"# Now write exactly {n} new set(s) for this category.")

@@ -166,7 +166,11 @@ worker/worker.py            question generation (Claude), top-up, audio (VOICEVO
 worker/prompt.md            rules Claude follows for every question
 scripts/setup.sh            installer
 compose.yaml                web app + VOICEVOX
+docs/                       codebase documentation
 ```
+
+If you want to change the code, start with [docs/codebase_documentation.md](docs/codebase_documentation.md):
+how the parts fit together, the database, the API, and how to make and test common changes.
 
 Questions are stored as JSON in `sets.data`:
 `{passage?, script?: [{speaker: N|M|F, text}], items: [{question, options, answer, explanation, audio_options?}]}`.

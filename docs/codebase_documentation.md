@@ -1,0 +1,590 @@
+# JStudy: codebase documentation
+
+This document is for whoever changes the code: how the pieces fit together, where things live, and how
+to make common changes safely. For installing and using the app, see [README.md](../README.md).
+
+Keep it up to date in the same commit as the code it describes.
+
+---
+
+## 1. The big picture
+
+JStudy has three moving parts. They never call each other directly: everything goes through one
+SQLite database.
+
+```
+ phone / browser
+      │  HTTP (JSON API + one HTML page)
+      ▼
+ jstudy-web  (Docker container, app/server.py, port 8097)
+      │  reads/writes
+      ▼
+ data/jstudy.db  (SQLite, WAL mode)    data/audio/set<ID>.mp3
+      ▲                                       ▲
+      │  reads/writes                         │ writes
+ jstudy-worker  (host, systemd user service, worker/worker.py)
+      ├─► claude -p      writes questions, answers "Ask Claude"
+      └─► VOICEVOX       (Docker, started on demand) turns listening scripts into audio
+```
+
+| Part | Where it runs | Code | What it does |
+|---|---|---|---|
+| **Web app** | Docker container `jstudy-web` (`python:3.13-alpine`) | `app/` | Serves the page and the JSON API. Picks the next question, records answers, computes stats and reviews, queues jobs. Never calls Claude. |
+| **Worker** | On the host, systemd user service `jstudy-worker` | `worker/` | Runs Claude to write questions and answer "Ask Claude" questions, keeps every category stocked, records listening audio. |
+| **VOICEVOX** | Docker container `jstudy-voicevox` (compose profile `tts`) | none (upstream image) | Japanese text-to-speech. The worker starts it when needed and stops it after 10 idle minutes. |
+
+**Why the worker is not in Docker:** it runs the Claude Code CLI with the host user's own login, so
+generation counts against that user's Claude subscription. Putting it in a container would mean copying
+the login into it.
+
+**Why there is no build step or dependency:** the server is Python standard library only, and the page
+is a single HTML file with inline CSS and JS. Nothing to install, nothing to compile.
+
+### How a question gets from Claude to the screen
+
+1. The page calls `GET /api/next` (also every time you press *Next*). The server writes the
+   `last_active` timestamp to `meta`: this is the "the student is studying" heartbeat.
+2. The worker loop (every 5 s) sees the heartbeat. For each category it counts the unseen questions.
+   If a category is low, it inserts an `auto` row in `jobs`.
+3. The worker runs the oldest job: it builds a prompt (`build_prompt`), calls `claude -p` with a JSON
+   schema, validates each returned set, shuffles the options and inserts rows in `sets`.
+4. Listening sets are inserted as `needs_audio`. The worker then voices them with VOICEVOX, writes
+   `data/audio/set<ID>.mp3` and marks them `ready`.
+5. The next `/api/next` call finds the new `ready` set and sends it to the page.
+6. The page posts the answer to `/api/answer`, which stores it in `answers`. Wrong or unsure answers
+   start the review cycle (section 6).
+
+---
+
+## 2. Files
+
+```
+app/                    mounted read-only into the web container at /app
+  server.py             HTTP server + JSON API (stdlib only)
+  index.html            the whole UI: HTML, CSS and JS in one file
+  levels.py             JLPT structure per level: question types, mock plans, pass marks, scope text
+  store.py              DB connection, schema upgrades, settings (shared with the worker)
+  schema.sql            SQLite schema
+  static/               icons + web app manifest
+worker/
+  worker.py             the worker (generation, top-up, Ask Claude, audio)
+  prompt.md             the general rules Claude follows for every question
+  claude_cwd/           empty directory Claude runs in (so it loads no project instructions)
+scripts/setup.sh        installer: checks, .env, compose up, systemd unit
+compose.yaml            web + voicevox services
+.env / .env.example     machine settings (port, bind address, uid/gid, claude path, VOICEVOX)
+data/                   (git-ignored) jstudy.db + audio/
+docs/                   this file
+```
+
+`app/levels.py` and `app/store.py` are imported by **both** the server and the worker. The worker adds
+`app/` to `sys.path` for that.
+
+---
+
+## 3. The database (`app/schema.sql`)
+
+SQLite in WAL mode, so the web app and the worker can read and write at the same time.
+
+- The web container sees it at `/data/jstudy.db` (env `DB_PATH`).
+- The worker sees it at `data/jstudy.db` in the repo (env `JSTUDY_DB` overrides it).
+
+Every time either side starts, `store.init()` runs `schema.sql` (all `CREATE ... IF NOT EXISTS`). It
+then upgrades old databases: it adds missing columns from its `added` list and fills in the level for
+rows written before levels existed.
+
+### Tables
+
+**`sets`**: one exam unit. A set is either a single question or a passage/dialogue with several items.
+
+| Column | Meaning |
+|---|---|
+| `level` | `N5` … `N1` |
+| `category` | `vocab`, `grammar`, `order`, `textgrammar`, `reading`, `listening` |
+| `subtype` | Exact JLPT question-type name from `levels.py`, e.g. `漢字読み`, `即時応答` |
+| `target` | The word or grammar point tested. Used to avoid repeats and to list mistakes |
+| `data` | JSON payload, see below |
+| `origin` | `auto` (top-up), `request` ("Generate more"), `mock` (written for a running mock) |
+| `job_id` | The job that produced it |
+| `audio` | mp3 file name in `data/audio` (listening only) |
+| `status` | `ready`, `needs_audio`, `audio_failed`, `flagged` (reported), `mock` (reserved by the active mock), `retired` |
+| `flag_note` | Text of the report, or the audio error |
+| `no_review` | 1 = "Don't review again" |
+
+The `data` payload:
+
+```json
+{
+  "passage": "optional, reading / text grammar",
+  "script": [{"speaker": "N|M|F", "text": "..."}],
+  "items": [{"question": "...", "options": ["...", "...", "...", "..."],
+             "answer": 2, "explanation": "...", "audio_options": false}]
+}
+```
+
+- **Options are stored already shuffled.** `answer` is the index in that stored order. The page shows
+  them in the same order, and `answers.chosen` uses the same indices.
+- **Text markup**, rendered by `jp()` in the page:
+  - `[漢字|かんじ]` is furigana.
+  - `【 】` is the underlined part of a question.
+  - `（　）` is a blank.
+- `audio_options: true` means the options are only heard, not shown before answering (即時応答,
+  概要理解).
+
+**`answers`**: one row per answer.
+
+| Column | Meaning |
+|---|---|
+| `set_id`, `item` | The question. `item` is always the **original** item index in the set |
+| `chosen` | Option index picked |
+| `correct` | 1 if right |
+| `unsure` | 1 if 🤔 was on (counts like a mistake for reviews) |
+| `mock_id` | Set if answered inside a mock exam |
+
+**`jobs`**: the generation queue.
+
+| Column | Meaning |
+|---|---|
+| `level`, `category`, `count` | What to write |
+| `made` | How many have been written so far |
+| `focus` | Free text added to the prompt ("Generate more" focus, or the mock's subtype) |
+| `origin` | `auto`, `request` or `mock` |
+| `status` | `pending`, `running`, `done`, `failed` or `cancelled` |
+| `error` | Error text when `failed` |
+
+**`mocks`**: mock exams.
+
+- `plan` is a JSON list of slots in exam order: `{category, subtype, count, items, set_ids}`.
+- `status` is `active`, `done` or `abandoned`.
+- While a mock is active, its sets have status `mock` so normal study can't show them. They go back to
+  `ready` when it ends.
+
+**`asks`**: "Ask Claude" questions.
+
+| Column | Meaning |
+|---|---|
+| `set_id`, `item` | Which question it is about (original item index) |
+| `chosen` | The option the student picked |
+| `question` | What the student typed |
+| `answer` | Claude's reply |
+| `status` | `pending`, `running`, `done` or `failed` |
+| `error` | Error text when `failed` |
+
+**`meta`**: key/value store for everything else.
+
+| Key | Written by | Meaning |
+|---|---|---|
+| `level` | web | The level the student picked (`store.current_level`) |
+| `settings` | web | JSON of the in-app preferences (section 7) |
+| `learner_profile` | web | The *About you* text, added to every generation prompt |
+| `last_active` | web | Heartbeat: last time the page asked for a question or answered |
+| `worker_seen` | worker | Last worker pass. The page shows "Worker offline" if it is old |
+| `worker_note` | worker | What the worker is doing right now ("Claude is writing 6 N3 vocab sets…") |
+| `worker_warning` | worker | Claude login problem, or "API key, billed per token" |
+| `auto_paused` | worker | Why automatic generation is paused (usage limit), `""` if it isn't |
+| `usage` | worker | JSON: `{five_hour: {used, resets_at, status}, seven_day: {...}, checked_at}` |
+| `auth_checked` | worker | Time of the last `claude auth status` check |
+| `engine`, `engine_used` | worker | VOICEVOX running or stopped, and when it was last used |
+
+### Looking at the data
+
+```sh
+sqlite3 /opt/jlpt/data/jstudy.db
+.mode box
+select id, level, category, subtype, target, status from sets order by id desc limit 20;
+select * from jobs order by id desc limit 10;
+select key, substr(value,1,80) from meta;
+select id, level, subtype, flag_note from sets where status = 'flagged';
+```
+
+---
+
+## 4. The web server (`app/server.py`)
+
+A `ThreadingHTTPServer` with one `Handler` class:
+
+- `do_GET` and `do_POST` are plain `if/elif` chains on the path.
+- Each request opens its own DB connection (`with db() as conn:` commits on success).
+- Everything is scoped to the current level (`store.current_level`). Data of other levels stays in the
+  database untouched.
+
+### API
+
+| Method + path | What it does |
+|---|---|
+| `GET /` | The page (`index.html`, read from disk on every request) |
+| `GET /static/<file>`, `/favicon.ico` | Icons and manifest |
+| `GET /audio/<file>.mp3` | Listening audio, with HTTP Range support (iOS Safari needs it) |
+| `GET /api/next?mode=&exclude=` | Next set to show. `mode` is `mix`, `review` or a category. `exclude` is the recently shown set ids |
+| `POST /api/answer` | `{set_id, item, chosen, unsure, mock_id?}` → `{correct, answer, answer_id}` |
+| `POST /api/undo` | `{answer_id}`: deletes the latest answer, only if under 10 minutes old |
+| `POST /api/flag` | `{set_id, note}`: "Report a problem", sets status `flagged` |
+| `POST /api/review/drop` | `{set_id}`: "Don't review again" (`no_review = 1`) |
+| `GET /api/stats` | Everything the header and the Profile/Settings pages show |
+| `POST /api/level` | `{level}`: switch level. Cancels pending `auto` jobs of the old level |
+| `POST /api/generate` | `{category or "mix", count, focus, level?}`: queues `request` jobs |
+| `GET /api/profile`, `POST /api/profile` | *About you* text (max 4000 characters) |
+| `GET /api/settings`, `POST /api/settings` | Preferences. Validation errors return 400 with a readable message |
+| `GET /api/mock` | The active mock (filled from unseen sets as they arrive), or the history |
+| `POST /api/mock/start` | `{size: half or full}` |
+| `POST /api/mock/finish`, `/api/mock/abandon` | End it. `abandon` with `{discard: true}` deletes it and its answers |
+| `POST /api/mock/delete` | `{id}`: delete a finished mock |
+| `GET /api/mock/result?id=` | Scores per section and slot, plus the mistakes to review |
+| `POST /api/ask` | `{set_id, item, chosen, question}` → `{id}`. At most 3 pending at a time (429 otherwise) |
+| `GET /api/ask?id=` | Poll one ask: `{status, answer, error}` |
+| `GET /api/asks?set_id=&item=` | Earlier asks about that question (chat history) |
+
+### Picking the next question (`pick_next`)
+
+- **`review` mode:** the due set that has waited longest. If none is due, it explains how many are
+  waiting.
+- **Other modes:** if a review is due, it is shown 35% of the time (`REVIEW_SHARE`). Otherwise the page
+  gets an unseen `ready` set:
+  - **`mix`:** picks a category at random, weighted by `MIX_WEIGHTS` × the recent error rate in that
+    category.
+  - **Within the category:** `request` sets come first, then the oldest.
+- Sets reserved by a running mock are never shown here.
+
+### Mock exams
+
+1. `start_mock` copies the level's plan (`levels.mock_plan`) into `mocks.plan`.
+2. `assemble` fills each slot with unseen sets of the right subtype and marks them `mock`.
+3. For what's missing, `start_mock` queues `mock` jobs whose `focus` names the exact subtype.
+4. `assemble` runs again every time the page loads the mock, so slots fill up as Claude writes.
+5. `end_mock` puts unused sets back to `ready` and turns leftover `mock` jobs into normal `auto` ones.
+6. Scores (`mock_scores`) use the sections and pass marks in `levels.SCORING`.
+
+---
+
+## 5. The worker (`worker/worker.py`)
+
+### Main loop (`one_pass`, every 5 s)
+
+1. Writes `worker_seen` and checks the Claude login once an hour (`check_auth`).
+2. If the student is studying (heartbeat within 45 min, `ACTIVE_WINDOW`), or the *When* setting is
+   "anytime":
+   - Computes the top-up plan (`top_up_plan`): per category, if unseen + coming < `low`, queue enough
+     to reach `fill`. `TOPUP` holds those numbers, multiplied by the *Questions kept ready* setting.
+   - Refreshes the usage reading with a tiny Haiku call if it's older than 10 min (`refresh_usage`).
+   - If usage is above a pause limit (`auto_paused`), it doesn't queue anything and writes the reason
+     to `meta.auto_paused`.
+   - During an active mock it doesn't queue top-ups either.
+3. Runs **one** job (`run_job`):
+   - Order: `request` and `mock` jobs first, then the current level, then the oldest.
+   - While paused or during a mock, only `request` and `mock` jobs run.
+4. Records pending listening audio, and stops VOICEVOX if it has been idle 10 minutes.
+
+`run_job` asks Claude for at most `BATCH[category]` sets per call (6 vocab, 1 text-grammar passage, …)
+until the job's count is reached:
+
+- After two consecutive failures it marks the job `failed`.
+- An `auto` job stops if the level was switched, and goes back to `pending` if a mock starts.
+
+A second thread, `ask_loop`, answers "Ask Claude" questions. It has its own DB connection and runs
+independently, so a question doesn't wait behind a generation batch. On start it resets `running`
+asks to `pending`, in case a restart interrupted them.
+
+### Calling Claude (`claude_call`)
+
+```
+claude -p --model <opus|sonnet|haiku> <CLAUDE_LOCKDOWN flags> --output-format stream-json --verbose
+       [--json-schema <SCHEMA_JSON>]      # for question generation
+```
+
+- **Lockdown flags:** no tools, no MCP servers, no slash commands or skills, no session saved. The cwd
+  is the empty `worker/claude_cwd/`. Claude can only read the prompt and answer.
+- **The prompt goes in on stdin.** The output is a stream of JSON lines:
+  - `rate_limit_event` lines carry the subscription usage. `save_usage` stores them in `meta.usage`,
+    and that's where the header's usage bars come from.
+  - The `result` line carries `structured_output`, which follows `SCHEMA_JSON`.
+- **The model** comes from the settings on every call, so a change in the app applies to the next
+  batch with no restart.
+
+### The generation prompt (`build_prompt`)
+
+It is put together from these parts, in order:
+
+1. `worker/prompt.md`, with `{LEVEL}` replaced. It holds the quality bar, the authenticity rules, the
+   furigana markup and the field meanings.
+2. `levels.SCOPE[level]`: vocabulary and kanji size, and typical grammar for the level.
+3. `CATEGORY_RULES[category]`: the format of that category. For example, the sentence-ordering
+   "one order only" rule lives here.
+4. `levels.subtype_lines`: each subtype with its share of the real exam and a format description.
+5. *About the student*: `meta.learner_profile`, if set.
+6. The student's recent mistakes in this category (`recent_mistakes`): at most 8 distinct targets.
+   A target stops appearing once 2 newer sets have practised it (`REPRACTICE`).
+7. The last 150 targets of the category, which must not be reused (`AVOID_TARGETS`).
+8. For reading, text grammar and listening, `variety_briefs`:
+   - Gives each set a random topic area from `TOPICS`. Reading also gets a random kind of text from
+     `TEXT_TYPES` (説明文, 随筆, 意見文, column); listening gets a scene from `LISTENING_SCENES` (work, school,
+     home, shop, phone call, station, clinic…). Without this, Claude keeps writing the same few stories and
+     sets most dialogues at the office.
+   - Lists the last 15 passages or conversations (`RECENT_PASSAGES`) so their story, theme or conclusion
+     isn't repeated.
+   - Add entries to `TOPICS` or `LISTENING_SCENES` to widen the variety.
+9. The focus of a "Generate more" request or mock job.
+10. "Now write exactly N new set(s)".
+
+After the call, each set goes through these steps:
+
+- `canonical_subtype` maps Claude's subtype text to the exact name in `levels.py`. Mock slots match on
+  it.
+- `valid_set` checks the shape:
+  - 4 distinct options (3 for 即時応答), and `answer` in range.
+  - A `passage` for reading and text grammar.
+  - A `script` for listening.
+- `shuffle_options` shuffles the options, because LLMs favour certain answer positions. It also sets
+  `audio_options` for 即時応答.
+
+### "Ask Claude" (`ask_loop`, `answer_ask`)
+
+The prompt has four parts:
+
+1. `ASK_PROMPT`: teacher persona, answer in the student's language, plain text, furigana markup.
+2. `ask_context`: the passage or script, the question, the numbered options, the right answer, what
+   the student chose, and the explanation the app showed.
+3. Up to 6 earlier Q&As about the same question.
+4. The new question.
+
+No JSON schema is used: the plain-text `result` is stored as the answer. The page polls
+`/api/ask?id=` every 1.5 s and gives up after 4 minutes.
+
+### Audio (`make_pending_audio`, `make_audio`)
+
+1. `ensure_engine` starts VOICEVOX with `docker compose --profile tts up -d voicevox` and waits until
+   `/version` answers. It skips this with `JSTUDY_MANAGE_VOICEVOX=0`.
+2. `audio_segments` turns the script into (voice, text, pause) segments:
+   - Voices:
+     - Narrator: style 30.
+     - Man: one random voice from `MALE`.
+     - Woman: one random voice from `FEMALE`.
+   - Furigana markup is stripped (`plain`).
+   - When the options are only heard (`audio_options`), they're read out at the end ("いち … に …").
+3. Each segment is synthesised (`/audio_query` then `/synthesis`), and the WAVs are joined with silence.
+4. ffmpeg encodes the result to a 64 kbps mono mp3.
+5. If any step fails, the set is marked `audio_failed` and the error goes into `flag_note`.
+
+---
+
+## 6. Reviews
+
+Review logic lives in `server.py → review_state`. It is computed from `answers` on every request and
+nothing extra is stored.
+
+- Each **(set, item)** is tracked on its own: in a 4-question reading set, only the items you got wrong
+  come back.
+- An answer that is wrong, or marked 🤔 unsure, is a "bad" attempt. It restarts that item's steps.
+- Steps come from the settings (`review_steps`, in minutes; default 10 min, 1 day, 3 days).
+- After the last bad attempt, `goods_after` counts the correct answers. The item is due once
+  `steps[goods_after]` has passed since its last answer.
+- When `goods_after` reaches the number of steps, the item leaves the cycle.
+- Only `ready` sets count, and not sets with `no_review = 1` ("Don't review again").
+- **Partial sets:** `set_payload(row, "review", only_items)` sends only the due items, plus:
+  - `item_map`: their original indices.
+  - `item_count`: the full count.
+
+  The page uses `item_map` to post answers under the original index. Always use the original index
+  when storing anything about an item (`answers.item`, `asks.item`).
+
+---
+
+## 7. Settings
+
+There are two kinds of settings.
+
+**In the app** (☰ → Settings → Preferences). These are stored as JSON in `meta.settings`. Validation is
+in `store.clean_settings`, defaults in `store.DEFAULT_SETTINGS`:
+
+| Key | Default | Used by |
+|---|---|---|
+| `model` | `opus` | Worker, on every Claude call |
+| `pause_5h`, `pause_week` | 85, 90 (%, or `null` = never) | Worker, `auto_paused` |
+| `review_steps` | `[10, 1440, 4320]` (minutes, 1–5 steps) | Server, `review_state` |
+| `stock` | `normal` (`small` ×0.5, `large` ×2) | Worker, `top_up_plan` |
+| `schedule` | `studying` (or `always`) | Worker, `one_pass` |
+
+Both processes read them fresh from the database, so changes apply right away.
+
+**Machine settings** go in `.env`: port, bind address, uid/gid, claude path, VOICEVOX URL and whether
+to manage it. Docker Compose reads it for the web container. The worker reads it itself (`load_env`;
+real environment variables win). A change needs `docker compose up -d` and a worker restart.
+
+---
+
+## 8. The page (`app/index.html`)
+
+One file: `<style>`, a small static `<header>`, an empty `<main id="main">`, and one `<script>`. All
+content is rendered as HTML strings into `#main`, then event handlers are bound.
+
+### State
+
+- **`st`**: the main state object.
+  - `tab`: `study`, `profile` or `settings`.
+  - `mode`: `mix`, `review`, `mock` or a category.
+  - `set`, `item`: the set on screen and which of its items.
+  - `answered`, `unsure`, `chosen`: the current answer.
+  - `recent`: set ids not to repeat right away.
+  - `stats`: the last `/api/stats` result.
+  - `speed`: audio playback speed.
+  - `gen`: the "Generate more" form.
+  - `ask`: the Ask Claude chat for the current question.
+- **`mk`**: the mock exam state.
+- **`localStorage`**: remembers `mode`, `speed` and `furi` (the furigana mode).
+
+### Helpers
+
+- `$`: `querySelector`.
+- `esc`: HTML-escape.
+- `jp`: escape plus the markup: ruby, 【 】 underline, `**bold**`.
+- `api(path, body?)`: GET, or POST with a JSON body.
+- `toast`: a short pop-up message.
+
+### Flow
+
+| Function | Role |
+|---|---|
+| `loadNext` → `render` | Fetches `/api/next` and draws the question card. With nothing to show, it retries every 8 s |
+| `answer(i)` | Posts the answer, colours the options, shows the explanation, transcript, Ask Claude, Undo, Report, Next |
+| `next`, `undo`, `flag` | Next question, take the answer back, report a problem |
+| `toggleAsk`, `sendAsk`, `pollAsk`, `loadAskHistory`, `renderAskLog`, `fmtAnswer` | The Ask Claude panel |
+| `dropBtn`, `bindDrop` | "Don't review again" (review cards only) |
+| `loadMock`, `renderMock`, `mockSelect`, `mockConfirm`, `finishMock`, `stopMock`, `renderMockResult` | Mock exams. No feedback until the end |
+| `refreshStats` → `renderModes`, `renderUsage` | Header: level badge, mode chips with counts, usage bars |
+| `renderStats` | Draws the Profile or Settings page depending on `st.tab` |
+| `bindProfile`, `bindGenerate`, `settingsCard`, `bindSettings` | Forms on those pages |
+| `goTo(tab)`, `toggleNavMenu` | The ☰ menu (`PAGES` lists the pages) |
+| `toggleLevelMenu`, `setLevel`, `renderWelcome` | Level picker. The welcome screen appears before the first level is chosen |
+| `applyFuri`, `toggleFuriMenu` | Furigana: off, tap to reveal, or always on. Done with a class on `<body>` |
+
+### Timers and keys
+
+- **Timers:**
+  - `/api/stats` refreshes every 60 s on the Study page.
+  - The Profile or Settings page redraws every 10 s, but not while you are typing in a field.
+- **Keyboard:** `1`–`4` answer, `Enter` next, `u` undo, `p` play.
+- **Text boxes:** text fields carry `autocomplete="off"` and password-manager ignore attributes, so
+  Firefox and browser extensions don't show suggestion dropdowns.
+- **Mobile:** the layout is phone-first. Text boxes use a 16 px font so iOS doesn't zoom in.
+
+---
+
+## 9. Exam structure (`app/levels.py`)
+
+Everything level-specific is data in this file:
+
+- **`STRUCTURE[level]`:** a list of `(category, subtype, sets in a full mock, sets in a half mock, items
+  per set)` in exam order. It drives:
+  - the mock plans;
+  - each subtype's share in the prompt;
+  - the subtypes Claude may use.
+- **`SCORING[level]`:** scored sections, max points and official pass marks:
+  - N3, N2, N1: three sections of 0–60.
+  - N4, N5: 言語知識・読解 0–120 plus 聴解 0–60.
+- **`SCOPE[level]`:** the size of the level and its typical grammar. It goes into every prompt.
+- **`_LEN`:** passage lengths and dialogue line counts per level.
+- **`subtype_desc`, `_integrated`:** the format description of each subtype in the prompt.
+
+---
+
+## 10. Common changes
+
+**Change how questions are written** (more of something, a new rule, a recurring mistake):
+1. Rules for every category go in `worker/prompt.md`.
+2. Rules for one category go in `CATEGORY_RULES` in `worker.py`.
+3. A subtype's format goes in `subtype_desc` in `levels.py`.
+4. Restart the worker only if you changed a `.py` file. `prompt.md` is read on every batch.
+5. Look at the next batches in the log, then check them in the app.
+
+**Fix a reported question at the source:**
+1. Find it with `select id, data, flag_note from sets where status = 'flagged'`.
+2. Work out which rule would have prevented it, and add that rule to the prompt (see above).
+3. Reported sets are already out of circulation, so the database doesn't need fixing.
+
+**Add an in-app setting:**
+1. Add it to `DEFAULT_SETTINGS` and `clean_settings` in `store.py`.
+2. Add a control in `settingsCard` and read it in `bindSettings` (`index.html`).
+3. Use it via `store.get_settings(conn)` wherever it's needed.
+4. Restart both the web container and the worker.
+
+**Add a column or table:**
+1. Add it to `schema.sql`.
+2. For a new column in an existing table, also add it to the `added` list in `store.init`. Existing
+   databases don't get it from `CREATE TABLE IF NOT EXISTS`.
+
+**Add an API endpoint:** add a branch in `do_GET` or `do_POST` in `server.py`, then restart the web
+container.
+
+**Change the exam structure** (counts, a new subtype): edit `STRUCTURE`, and `subtype_desc` if it's a
+new subtype. Restart both.
+
+---
+
+## 11. Running, restarting, testing
+
+### What needs a restart after a change
+
+| Changed | Do |
+|---|---|
+| `app/index.html` | Nothing: it's read from disk on every request. Just reload the page |
+| `app/server.py` | `docker restart jstudy-web` |
+| `worker/worker.py` | `systemctl --user restart jstudy-worker` |
+| `worker/prompt.md` | Nothing: it's read on every batch |
+| `app/store.py`, `app/levels.py`, `app/schema.sql` | Restart **both** |
+| `.env`, `compose.yaml` | `docker compose up -d` and restart the worker |
+
+### Logs
+
+```sh
+journalctl --user -u jstudy-worker -f     # worker: jobs, Claude calls, audio, asks
+docker logs jstudy-web                    # web server (request logging is off; only crashes show)
+```
+
+### Testing safely on a copy of the data
+
+Never test against the live database. Copy it, then point a second server and/or worker at the copy:
+
+```sh
+sqlite3 /opt/jlpt/data/jstudy.db ".backup /tmp/test.db"
+
+# second web server on another port, using the copy (needs Python 3.9+ on the host)
+cd /opt/jlpt/app && DB_PATH=/tmp/test.db AUDIO_DIR=/opt/jlpt/data/audio PORT=8199 python3 server.py
+
+# the worker reads JSTUDY_DB, NOT DB_PATH
+JSTUDY_DB=/tmp/test.db python3 /opt/jlpt/worker/worker.py --once
+```
+
+> **Trap:** the server uses `DB_PATH` but the worker uses `JSTUDY_DB`. Running the worker with only
+> `DB_PATH=...` set silently uses the **live** database.
+
+- `--once` does a single pass and does **not** start the Ask Claude thread.
+- A worker run uses real Claude usage if it has jobs to run.
+- To stop the test server, find its process with `ss -tlnp | grep 8199` and kill that PID.
+
+### Quick checks before committing
+
+```sh
+python3 -m pyflakes app/*.py worker/worker.py      # or: docker run --rm -v "$PWD":/s -w /s python:3.13-alpine sh -c "pip -q install pyflakes && pyflakes app worker"
+# page JS syntax: copy the last <script> block into page.mjs, then
+node --check page.mjs
+```
+
+---
+
+## 12. Gotchas
+
+- **Item indices:** in reviews, `st.item` is the index in the trimmed list. The original index is
+  `st.set.item_map[st.item]`. Everything stored uses the original.
+- **Option order is fixed at generation time.** Don't shuffle in the page: `chosen` and `answer` both
+  refer to the stored order, and explanations quote option text, never numbers.
+- **Mock sets have status `mock`.** Code that counts "ready" sets doesn't see them while a mock runs.
+  This is intentional.
+- **Switching level** cancels pending `auto` jobs of the old level. `request` and `mock` jobs still
+  run.
+- **Usage numbers** only arrive with Claude calls. When nothing is running, `refresh_usage` makes a
+  tiny Haiku call at most every 10 min, and only while studying or when there's work queued.
+- **Times** are local time strings (`YYYY-MM-DD HH:MM:SS`) everywhere. The web container mounts
+  `/etc/localtime` so both sides agree.
+- **The web app has no login.** Anyone who can reach port 8097 can spend your Claude usage. Keep it on
+  the LAN or Tailscale.
+- **File ownership:** the web container runs as `JSTUDY_UID:JSTUDY_GID`, the same user as the worker,
+  so both can write `data/`.
