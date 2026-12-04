@@ -41,6 +41,10 @@ header { position: relative; z-index: 5; background: var(--bg); border-bottom: 1
 .lvmenu.navmenu { left: auto; right: 0; min-width: 270px; }
 .navmenu button { align-items: center; }
 .navmenu button.on { box-shadow: inset 3px 0 0 var(--accent); }
+.navmenu button.sub { padding-left: 26px; }
+.menusec { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 8px 12px 2px 26px; }
+.menusep { border-top: 1px solid var(--line); margin: 4px 0; }
+.home { cursor: pointer; } .home:hover { opacity: .8; }
 .navmenu span { line-height: 1.35; font-size: 13px; }
 .pagetitle { font-size: 20px; margin: 2px 2px 12px; }
 /* section chips: outlined filters under Study */
@@ -61,6 +65,13 @@ main { max-width: 760px; margin: 0 auto; padding: 14px 12px 120px; }
 .passage { white-space: pre-wrap; font-size: 17px; line-height: 2; border-left: 3px solid var(--line);
   padding: 2px 0 2px 12px; margin-bottom: 14px; }
 .question { font-size: 19px; line-height: 2.1; margin: 4px 0 14px; white-space: pre-wrap; }
+.blank { display: inline-block; min-width: 1.6em; padding: 0 .35em; margin: 0 .15em; border: 2px solid var(--muted); border-radius: 6px;
+  font-weight: 700; text-align: center; line-height: 1.5; vertical-align: .05em; }
+.blank.cur { border-color: var(--accent); background: var(--accent); color: var(--card); }
+.mtimer { display: inline-flex; gap: 6px; align-items: center; font-variant-numeric: tabular-nums; }
+.mtimer b { color: var(--ink); font-weight: 600; } .mtimer button { padding: 1px 7px; font-size: 13px; }
+.paused .opts, .paused #mockNextBtn, .paused #unsureBtn, .paused .player { pointer-events: none; opacity: .35; }
+.pausenote { display: none; text-align: center; color: var(--muted); margin: -4px 0 10px; } .paused .pausenote { display: block; }
 .u { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
 ruby rt { font-size: 0.55em; color: var(--accent); visibility: hidden; }
 ruby.show rt { visibility: visible; }
@@ -74,6 +85,15 @@ body.furi-on rt { visibility: visible; }
 .opt .num { flex: none; width: 26px; height: 26px; margin-top: 5px; border-radius: 50%; background: var(--chip);
   display: grid; place-items: center; font-size: 14px; font-weight: 600; }
 .opt.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.verdict { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 13px; font-weight: 700; vertical-align: 2px; }
+.danger { border: 1.5px solid var(--bad); background: var(--bad); color: #fff; border-radius: 999px; padding: 6px 14px;
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; flex: 0 0 auto; }
+.danger:disabled { opacity: .4; cursor: default; }
+.dangerrow { display: flex; gap: 10px; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.dangerrow .muted { font-size: 13px; }
+.verdict.pass { color: var(--ok); background: var(--ok-bg); } .verdict.fail { color: var(--bad); background: var(--bad-bg); }
+h2 .verdict { font-size: 15px; } .mockhist th { white-space: nowrap; font-size: 13px; } .mockhist th, .mockhist td { padding-left: 4px; padding-right: 4px; }
+.mockhist th small { font-weight: 400; color: var(--muted); } .mockhist td.low { color: var(--bad); }
 .opt.right { border-color: var(--ok); background: var(--ok-bg); }
 .opt.wrong { border-color: var(--bad); background: var(--bad-bg); }
 .opt:disabled { cursor: default; }
@@ -92,16 +112,21 @@ body.furi-on rt { visibility: visible; }
 .player { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
 .play { border: 0; background: var(--accent); color: #fff; border-radius: 12px; padding: 12px 18px; font: inherit;
   font-size: 17px; font-weight: 600; cursor: pointer; min-width: 120px; }
-.speed button { border: 1px solid var(--line); background: var(--card); color: var(--ink); padding: 5px 9px;
-  font: inherit; font-size: 13px; cursor: pointer; }
-.speed button:first-child { border-radius: 8px 0 0 8px; } .speed button:last-child { border-radius: 0 8px 8px 0; }
-.speed button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.speed { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.speed input { width: 150px; accent-color: var(--accent); } .speed output { min-width: 3.2em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.speed datalist { display: none; }
 .prog { height: 4px; background: var(--chip); border-radius: 2px; overflow: hidden; margin-bottom: 12px; }
 .prog i { display: block; height: 100%; background: var(--accent); }
 /* Ask Claude (after answering) */
 .askbtn { width: 100%; margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px;
   background: none; color: var(--accent); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .askbtn[aria-expanded="true"] { border-style: solid; }
+.optplay { width: 26px; height: 26px; margin-right: 6px; padding: 0; border: 1px solid var(--line); border-radius: 50%;
+  background: var(--card); color: var(--accent); font-size: 11px; line-height: 1; cursor: pointer; vertical-align: 1px; }
+.seg { display: flex; gap: 4px; padding: 3px; margin-bottom: 12px; border-radius: 12px; background: var(--chip); }
+.seg button { flex: 1; padding: 8px 6px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.qno { display: inline-block; margin-right: 8px; padding: 0 7px; border-radius: 6px; background: var(--chip); font-size: 14px; font-weight: 700; vertical-align: 2px; }
 .ask { display: grid; gap: 10px; margin-top: 10px; }
 .ask .log { display: grid; gap: 10px; }
 .msg { border-radius: 14px; padding: 9px 13px; font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
@@ -175,13 +200,16 @@ select, input[type=text], textarea { font: inherit; padding: 9px 10px; border-ra
 @supports (-webkit-touch-callout: none) {
   header { padding-top: calc(max(8px, env(safe-area-inset-top)) + 22px); }
 }
-/* mock exam: a different kind of mode: navy outline at the end of the row; filled only when selected */
-.chips button.mockchip { margin-left: auto; border: 1.5px solid #1f2a44; color: #1f2a44; font-weight: 600; }
-.chips button.mockchip.on { background: #1f2a44; color: #fff; }
-@media (prefers-color-scheme: dark) {
-  .chips button.mockchip { border-color: #8ea2d8; color: #8ea2d8; }
-  .chips button.mockchip.on { background: #8ea2d8; color: #14161b; }
-}
+/* cram */
+.cramform { display: grid; gap: 12px; margin: 12px 0 4px; }
+.cramform input[type=text] { font: inherit; font-size: 17px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 10px;
+  background: var(--card); color: var(--ink); width: 100%; box-sizing: border-box; }
+.cramform input[type=text]:focus { outline: none; border-color: var(--accent); }
+.suggest { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.suggest button { border: 1px dashed var(--line); background: none; color: var(--ink); border-radius: 999px; padding: 3px 10px;
+  font: inherit; font-size: 13px; cursor: pointer; } .suggest button small { color: var(--muted); }
+.cramtag { background: var(--accent); color: var(--card); }
+.plantags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; margin-top: 8px; }
 /* furigana control sits in the question card's top-right corner */
 .furiwrap { margin-left: auto; }
 .lvmenu.furimenu { left: auto; right: 0; min-width: 300px; }
@@ -219,7 +247,7 @@ tr.running td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 <body class="furi-tap">
 <header>
   <div class="bar">
-    <h1><img src="/static/icon-192.png?v=2" alt="" width="22" height="22" style="vertical-align:-4px;margin-right:6px;border-radius:5px">JStudy</h1>
+    <h1><span id="homeBtn" class="home" role="link" tabindex="0" title="Go to Study"><img src="/static/icon-192.png?v=2" alt="" width="22" height="22" style="vertical-align:-4px;margin-right:6px;border-radius:5px">JStudy</span></h1>
     <div class="menuwrap lvwrap" id="levelWrap"><button class="lvbtn" id="levelBtn" aria-haspopup="true" aria-expanded="false" title="JLPT level">Level ▾</button>
       <div class="lvmenu" id="levelMenu" role="menu" hidden></div></div>
     <div class="usage" id="usage" title="Claude subscription usage"></div>
@@ -238,6 +266,14 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&
 const jp = s => esc(s).replace(/\[([^|\]]+)\|([^\]]+)\]/g, "<ruby>$1<rt>$2</rt></ruby>")
                       .replace(/【([^】]*)】/g, '<span class="u">$1</span>')
                       .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+// 文章の文法 blanks （1）…（5）: boxed so they stand out, the one the current question asks about filled in.
+const blanks = (html, cur) => html.replace(/（(\d{1,2})）/g, (m, n) => `<span class="blank${n === cur ? " cur" : ""}">${n}</span>`);
+const blankNo = it => (/（(\d{1,2})）/.exec(it?.question || "") || [])[1];
+function passageHtml(s, it) {
+  const h = jp(s.passage);
+  return s.category === "textgrammar" ? blanks(h, blankNo(it)) : h;
+}
+const questionHtml = (s, it) => s.category === "textgrammar" ? blanks(jp(it.question), blankNo(it)) : jp(it.question);
 const api = async (path, body) => {
   const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
   return r.json();
@@ -245,8 +281,9 @@ const api = async (path, body) => {
 const toast = msg => { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg;
   document.body.append(t); setTimeout(() => t.remove(), 2500); };
 
-let st = { tab: "study", mode: localStorage.mode || "mix", set: null, item: 0, answered: false, unsure: false,
-  recent: [], stats: null, waitTimer: null, speed: +(localStorage.speed || 1) };
+if (localStorage.mode === "mock") localStorage.mode = "mix";       // mock was a study mode before it got its own page
+let st = { tab: "study", cards: {}, mode: localStorage.mode || "mix", set: null, item: 0, answered: false, unsure: false,
+  recent: [], stats: null, waitTimer: null, speed: Math.min(1.2, Math.max(0.8, Math.round(20 * +(localStorage.speed || 1)) / 20)) };
 let furi = localStorage.furi || "tap";
 // "Generate more" form: level = null follows the level badge; any other value is an override.
 st.gen = {level: null, category: "mix", count: 10, focus: ""};
@@ -291,38 +328,59 @@ document.addEventListener("click", e => {
   const r = e.target.closest("ruby");
   if (r && furi === "tap") { r.classList.toggle("show"); e.stopPropagation(); e.preventDefault(); }
 }, true);
-// Page menu (☰, top right): Study, Profile, Settings.
-const PAGES = [["study", "📖", "Study", "Questions, reviews and mock exams"],
+// Page menu (☰, top right): Study, then the exam practice pages (Mock exam, Cram), then Profile, Settings.
+const PAGES = [["study", "📖", "Study", "Questions and reviews"],
+               ["Exam practice"],
+               ["mock", "📝", "Mock exam", "A full or half JLPT exam, scored like the real one"],
+               ["cram", "📚", "Cram", "Many exam questions on one topic, e.g. keigo"],
+               [""],
                ["profile", "👤", "Profile", "Your progress, mistakes and About you"],
                ["settings", "⚙️", "Settings", "Claude usage, question generation, preferences"]];
+const QUESTION_TABS = ["study", "mock", "cram"];     // pages that show questions (not the stats pages)
+// Study and Cram both use the question card (st.set, st.item, …): each page keeps its own.
+const CARD_KEYS = ["set", "item", "answered", "unsure", "chosen", "answerId", "message"];
 function goTo(tab) {
-  st.tab = tab; toggleNavMenu(false);
+  toggleNavMenu(false);
+  if (tab !== st.tab) {
+    st.cards[st.tab] = Object.fromEntries(CARD_KEYS.map(k => [k, st[k]]));
+    Object.assign(st, {set: null, item: 0, answered: false, unsure: false, chosen: null, answerId: null, message: ""},
+                  st.cards[tab] || {});
+    if (tab === "mock") { mk.result = null; mk.stopping = false; }
+    if (tab === "cram") cr.result = null;
+  }
+  st.tab = tab;
+  clearTimeout(st.waitTimer);
   $("#studybar").style.display = st.tab === "study" && st.stats?.level ? "" : "none";
   window.scrollTo(0, 0);
-  st.tab === "study" ? (st.set ? render() : loadNext()) : renderStats();
+  if (st.tab === "study") st.set ? render() : loadNext();
+  else if (st.tab === "mock") loadMock();
+  else if (st.tab === "cram") st.set && !st.answered ? render() : loadCram();
+  else renderStats();
 }
 function toggleNavMenu(open) {
   const menu = $("#navMenu"), show = open ?? menu.hidden;
   menu.hidden = !show;
   $("#navBtn").setAttribute("aria-expanded", show);
   if (!show) return;
-  menu.innerHTML = PAGES.map(([k, icon, label, desc]) =>
-    `<button type="button" role="menuitem" class="${k === st.tab ? "on" : ""}" data-page="${k}"${k === st.tab ? ' aria-current="page"' : ""}>
+  menu.innerHTML = PAGES.map(([k, icon, label, desc]) => icon === undefined
+    ? (k ? `<div class="menusec" role="presentation">${k}</div>` : '<div class="menusep" role="separator"></div>')
+    : `<button type="button" role="menuitem" class="${k === st.tab ? "on" : ""}${k === "mock" || k === "cram" ? " sub" : ""}" data-page="${k}"${k === st.tab ? ' aria-current="page"' : ""}>
       <b style="width:22px">${icon}</b><span><b style="width:auto;color:var(--ink)">${label}</b><br>${desc}</span></button>`).join("");
   menu.querySelectorAll("[data-page]").forEach(b => b.onclick = () => goTo(b.dataset.page));
 }
+$("#homeBtn").onclick = () => goTo("study");
+$("#homeBtn").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goTo("study"); } };
 $("#navBtn").onclick = e => { e.stopPropagation(); toggleLevelMenu(false); toggleFuriMenu(false); toggleNavMenu(); };
 
 function renderModes() {
   const s = st.stats, due = s ? s.reviews_due : 0;
-  const modes = [["mix", "Mixed"], ["review", "Review" + (due ? `<span class="n">${due}</span>` : "")], ["mock", "📝 Mock exam"],
+  const modes = [["mix", "Mixed"], ["review", "Review" + (due ? `<span class="n">${due}</span>` : "")],
     ...Object.entries(CATS).map(([k, v]) => [k, v + (s ? `<span class="n">${s.categories[k].unseen}</span>` : "")])];
-  const chip = ([k, v]) => `<button data-mode="${k}" class="${k === st.mode ? "on" : ""}${k === "mock" ? " mockchip" : ""}">${v}</button>`;
-  $("#modes").innerHTML = `<div class="chiprow">${modes.slice(0, 3).map(chip).join("")}</div>
-    <div class="chiprow">${modes.slice(3).map(chip).join("")}</div>`;
+  const chip = ([k, v]) => `<button data-mode="${k}" class="${k === st.mode ? "on" : ""}">${v}</button>`;
+  $("#modes").innerHTML = `<div class="chiprow">${modes.slice(0, 2).map(chip).join("")}</div>
+    <div class="chiprow">${modes.slice(2).map(chip).join("")}</div>`;
   $("#modes").querySelectorAll("button").forEach(b => b.onclick = () => {
-    if (b.dataset.mode === st.mode && (st.set || st.mode === "mock")) return;   // already there: keep the current question
-    mk.result = null; mk.stopping = false;
+    if (b.dataset.mode === st.mode && st.set) return;   // already there: keep the current question
     st.mode = localStorage.mode = b.dataset.mode; renderModes(); st.set = null; loadNext();
   });
 }
@@ -371,7 +429,7 @@ async function setLevel(lv) {
   st.gen.level = null;                     // a new level from the badge resets any override
   if (!first) toast(`Switched to ${lv}. Each level keeps its own questions and progress.`);
   await refreshStats();
-  if (first || st.tab === "study") goTo("study");
+  if (first || QUESTION_TABS.includes(st.tab)) goTo(first ? "study" : st.tab);
   else renderStats();
 }
 
@@ -409,7 +467,8 @@ $("#usage").onclick = () => goTo("settings");
 
 async function loadNext() {
   clearTimeout(st.waitTimer);
-  if (st.mode === "mock") return loadMock();
+  if (st.tab === "mock") return loadMock();
+  if (st.tab === "cram") return loadCram();
   const r = await api(`/api/next?mode=${st.mode}&exclude=${st.recent.join(",")}`);
   if (r.need_level) { st.set = null; refreshStats(); return renderWelcome(); }
   st.set = r.set; st.item = 0; st.answered = false; st.unsure = false; st.message = r.message;
@@ -420,12 +479,15 @@ async function loadNext() {
 
 function playerHtml(s) {
   return `<div class="player"><button class="play" id="playBtn">▶ Play</button>
-    <span class="speed">${[0.8, 0.9, 1, 1.15].map(v => `<button data-sp="${v}" class="${v === st.speed ? "on" : ""}">${v}×</button>`).join("")}</span>
+    <label class="speed" title="Playback speed. 1× is about real exam speed for this level (slightly faster).">speed
+      <input type="range" id="speedRange" min="0.8" max="1.2" step="0.05" value="${st.speed}" list="speedMarks">
+      <datalist id="speedMarks">${[0.8, 0.9, 1, 1.1, 1.2].map(v => `<option value="${v}"></option>`).join("")}</datalist>
+      <output id="speedOut">${st.speed.toFixed(2)}×</output></label>
     <audio id="aud" preload="auto" src="/audio/${esc(s.audio)}"></audio></div>`;
 }
 
 function render() {
-  if (st.tab !== "study") return;
+  if (st.tab !== "study" && st.tab !== "cram") return;
   const m = $("#main"), s = st.set;
   if (!s) {
     const note = st.stats?.worker_note || (st.mode !== "review" ? st.stats?.auto_paused : "");
@@ -436,15 +498,15 @@ function render() {
   }
   const it = s.items[st.item], listening = s.category === "listening", hideOpts = it.audio_options && !st.answered;
   const multi = s.items.length > 1;
-  m.innerHTML = `<div class="card">
+  m.innerHTML = `<div class="card">${st.tab === "cram" ? cramHead() : ""}
     <div class="meta"><span class="tag">${CATS[s.category]}</span><span class="tag">${esc(s.subtype || "")}</span>
       ${s.reason === "review" ? '<span class="tag review">review</span>' : ""}${s.item_map && s.item_count > s.items.length
         ? `<span class="tag">only the ${s.items.length === 1 ? "question" : s.items.length + " questions"} you missed, of ${s.item_count}</span>` : ""}${s.origin === "request" ? '<span class="tag">requested</span>' : ""}
       ${multi ? `<span>Question ${st.item + 1} / ${s.items.length}</span>` : ""}${furiControl()}</div>
     ${multi ? `<div class="prog"><i style="width:${(st.item / s.items.length) * 100}%"></i></div>` : ""}
     ${listening ? playerHtml(s) : ""}
-    ${s.passage ? `<div class="passage">${jp(s.passage)}</div>` : ""}
-    <div class="question">${listening && !st.answered ? '<span class="muted">Listen, then choose.</span>' : jp(it.question)}</div>
+    ${s.passage ? `<div class="passage">${passageHtml(s, it)}</div>` : ""}
+    <div class="question">${listening && !st.answered ? '<span class="muted">Listen, then choose.</span>' : questionHtml(s, it)}</div>
     <div class="opts">${it.options.map((o, i) => `<button class="opt" data-i="${i}"><span class="num">${i + 1}</span>
       <span>${hideOpts ? '<span class="muted">(audio)</span>' : jp(o)}</span></button>`).join("")}</div>
     <div class="row" id="pre"><button class="unsure ${st.unsure ? "on" : ""}" id="unsureBtn">🤔 not sure</button>${dropBtn(s)}</div>
@@ -460,21 +522,23 @@ function render() {
 function setupPlayer() {
   const a = $("#aud"), b = $("#playBtn");
   a.playbackRate = st.speed;
-  b.onclick = () => a.paused ? a.play() : a.pause();
+  b.onclick = () => { a._stopAt = null; a.paused ? a.play() : a.pause(); };
   a.onplay = () => b.textContent = "❚❚ Pause";
   a.onpause = () => b.textContent = "▶ Play";
   a.onended = () => b.textContent = "↻ Replay";
-  document.querySelectorAll(".speed button").forEach(x => x.onclick = () => {
-    st.speed = +x.dataset.sp; localStorage.speed = st.speed; a.playbackRate = st.speed;
-    document.querySelectorAll(".speed button").forEach(y => y.classList.toggle("on", y === x));
-  });
+  const r = $("#speedRange");
+  r.oninput = () => {
+    st.speed = +(+r.value).toFixed(2); localStorage.speed = st.speed; a.playbackRate = st.speed;
+    $("#speedOut").textContent = st.speed.toFixed(2) + "×";
+  };
 }
 
 async function answer(i) {
   if (st.answered) return;
   st.answered = true; st.chosen = i;
   const s = st.set, it = s.items[st.item];
-  const r = await api("/api/answer", {set_id: s.id, item: s.item_map ? s.item_map[st.item] : st.item, chosen: i, unsure: st.unsure});
+  const r = await api("/api/answer", {set_id: s.id, item: s.item_map ? s.item_map[st.item] : st.item, chosen: i, unsure: st.unsure,
+                                      cram_id: st.tab === "cram" ? cr.data?.cram?.id : undefined});
   st.answerId = r.answer_id;
   st.recent = [s.id, ...st.recent.filter(x => x !== s.id)].slice(0, 6);
   const a = $("#aud");
@@ -494,16 +558,15 @@ async function answer(i) {
   $("#post").innerHTML = `<div class="result ${r.correct ? "ok" : "bad"}">
       <b>${r.correct ? (st.unsure ? "Correct (marked unsure, it will come back)" : "Correct") : "Wrong, it will come back for review"}</b>${jp(it.explanation)}</div>
     ${s.script ? transcript(s, it, r.answer) : ""}
-    <button type="button" class="askbtn" id="askBtn" aria-expanded="false" aria-controls="askPanel">💬 Ask Claude about this question</button>
-    <div id="askPanel" hidden></div>
+    ${askButton(s.id, askItem(), i)}
     <div class="row"><button class="small" id="undoBtn" title="Mis-tapped? Take the answer back (key: u)">↶ Undo</button>
       <button class="link" id="flagBtn">Report a problem with this question</button>${dropBtn(s)}
       <button class="next" id="nextBtn">${last ? "Next →" : "Next question →"}</button></div>`;
   $("#nextBtn").onclick = next;
   $("#flagBtn").onclick = flag;
   $("#undoBtn").onclick = undo;
-  $("#askBtn").onclick = toggleAsk;
-  if (st.ask.key === askKey() && st.ask.msgs.length) toggleAsk();   // answered again after undo: keep the chat open
+  bindAsk($("#post"));
+  if (st.ask.key === askKey() && st.ask.msgs.length) toggleAsk($("#post .askbtn"));   // answered again after undo: keep the chat open
   bindDrop();
   $("#nextBtn").focus({preventScroll: true});
   $("#post").scrollIntoView({behavior: "smooth", block: "nearest"});
@@ -511,6 +574,26 @@ async function answer(i) {
 
 // Everything the audio says, in order: script lines, then (when the choices
 // are only heard) the numbered choices as read, with the right one marked.
+// ▶ next to a spoken option: plays just that option from the set's audio (worker-saved option_times).
+const optPlay = (it, i) => it.option_times?.[i]
+  ? `<button type="button" class="optplay" data-from="${it.option_times[i][0]}" data-to="${it.option_times[i][1]}" aria-label="Play answer ${i + 1}">▶</button>` : "";
+document.addEventListener("click", e => {
+  const b = e.target.closest(".optplay");
+  if (!b) return;
+  const a = b.closest(".card, .mistake")?.querySelector("audio");
+  if (!a) return;
+  const from = +b.dataset.from, to = +b.dataset.to + 0.15;
+  a._stopAt = to;
+  if (!a._optWatch) {
+    a._optWatch = true;
+    a.addEventListener("timeupdate", () => { if (a._stopAt && a.currentTime >= a._stopAt) { a._stopAt = null; a.pause(); } });
+  }
+  const seek = () => { a.currentTime = from; a.muted = false; };
+  if (a.readyState >= 1) seek(); else { a.muted = true; a.addEventListener("loadedmetadata", seek, {once: true}); }
+  a.playbackRate = st.speed;
+  a.play();
+});
+
 function transcript(s, it, key) {
   const SP = {N: "📢", M: "男", F: "女"};
   const line = (sp, html, cls = "") => `<div class="${cls}"><span class="sp">${sp}</span>${html}</div>`;
@@ -519,7 +602,7 @@ function transcript(s, it, key) {
     const first = s.script[0]?.speaker;
     const who = s.subtype === "即時応答" ? (first === "M" ? "女" : "男") : "📢";
     html += '<div class="gap"></div>' + it.options.map((o, i) =>
-      line(who, `<b>${i + 1}.</b> ${jp(o)}${i === key ? " ✓" : ""}`, i === key ? "key" : "")).join("");
+      line(who, `${optPlay(it, i)}<b>${i + 1}.</b> ${jp(o)}${i === key ? " ✓" : ""}`, i === key ? "key" : "")).join("");
   }
   return `<div class="script"><div class="muted" style="margin-bottom:4px">Transcript</div>${html}</div>`;
 }
@@ -545,12 +628,19 @@ function renderAskLog() {
     : m.status === "failed" ? `<div class="msg ai err">Sorry, no answer: ${esc(m.error || "something went wrong")}. Try again in a moment.</div>`
     : '<div class="msg ai"><span class="thinking">Claude is thinking…</span></div>')).join("");
 }
-function toggleAsk() {
-  const panel = $("#askPanel"), btn = $("#askBtn"), open = panel.hidden;
-  panel.hidden = !open; btn.setAttribute("aria-expanded", open);
+// "Ask Claude" button + panel for one question (study card or mock results). Only one panel is
+// open at a time; the chat itself lives in st.ask, so closing and reopening keeps it.
+const askButton = (sid, item, chosen) => `<button type="button" class="askbtn" aria-expanded="false" data-sid="${sid}"
+    data-item="${item}" data-chosen="${chosen ?? ""}">💬 Ask Claude about this question</button><div class="askpanel" hidden></div>`;
+function bindAsk(root) { root.querySelectorAll(".askbtn").forEach(b => b.onclick = () => toggleAsk(b)); }
+function toggleAsk(btn) {
+  const panel = btn.nextElementSibling, open = panel.hidden;
+  document.querySelectorAll(".askpanel").forEach(p => { p.hidden = true; p.innerHTML = ""; p.previousElementSibling.setAttribute("aria-expanded", false); });
   if (!open) return;
-  const key = askKey();
-  if (st.ask.key !== key) st.ask = {key, msgs: []};
+  panel.hidden = false; btn.setAttribute("aria-expanded", true);
+  const key = `${btn.dataset.sid}:${btn.dataset.item}`;
+  if (st.ask.key !== key) st.ask = {key, set_id: +btn.dataset.sid, item: +btn.dataset.item,
+    chosen: btn.dataset.chosen === "" ? null : +btn.dataset.chosen, msgs: []};
   const s = st.stats, online = s?.worker_seen && (Date.now() - new Date(s.worker_seen.replace(" ", "T"))) < 90000;
   panel.innerHTML = `<div class="ask"><div class="log" id="askLog"></div>
     <form class="askform" id="askForm" autocomplete="off">
@@ -580,7 +670,7 @@ async function sendAsk(ta) {
   const question = ta.value.trim();
   if (!question) return ta.focus();
   const btn = $("#askSend"); btn.disabled = true;
-  const r = await api("/api/ask", {set_id: st.set.id, item: askItem(), chosen: st.chosen ?? null, question});
+  const r = await api("/api/ask", {set_id: st.ask.set_id, item: st.ask.item, chosen: st.ask.chosen, question});
   btn.disabled = false;
   if (r.error) return toast(r.error);
   const m = {id: r.id, question, status: "pending"};
@@ -654,14 +744,79 @@ function duration(n) {
   return "about " + (h ? `${h} h` : "") + (h && m ? " " : "") + (m ? `${m} min` : "");
 }
 
+// ---- Mock timer: total time and time on the current question, kept per mock in localStorage.
+// It only runs while the mock question screen is open; gaps over 5 minutes (closed tab, phone asleep)
+// are not counted. Paused = no answering. Hiding it while paused resumes it.
+const mtFmt = ms => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = String(t % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s2}` : `${m}:${s2}`; };
+function mtState(id) {
+  let t = {}; try { t = JSON.parse(localStorage.mockTimer || "{}"); } catch (e) {}
+  if (id !== undefined && t.id !== id) t = {id, total: 0, q: 0, qkey: null, paused: false, last: null};
+  return t;
+}
+const mtSave = t => localStorage.mockTimer = JSON.stringify(t);
+const mtHidden = () => localStorage.mockTimerHidden === "1";
+const mtActive = () => st.tab === "mock" && mk.data?.mock && !mk.result && !!$("#mockTimer");
+function mtTick() {
+  const now = Date.now();
+  let t = mtState();
+  if (!mtActive()) { if (t.last) { t.last = null; mtSave(t); } return; }
+  t = mtState(mk.data.mock.id);
+  if (mk.key && t.qkey !== mk.key) { t.qkey = mk.key; t.q = 0; }
+  if (!t.paused && t.last) { const d = Math.min(now - t.last, 300000); t.total += d; t.q += d; }
+  t.last = now; mtSave(t);
+  const el = $("#mockTimer");
+  if (el && !mtHidden()) { $("#mtTotal").textContent = mtFmt(t.total); $("#mtQ").textContent = mtFmt(t.q); }
+}
+setInterval(mtTick, 1000);
+const mtPaused = () => mk.data?.mock && mtState().id === mk.data.mock.id && mtState().paused && !mtHidden();
+function mtHtml() {
+  if (mtHidden()) return `<span class="mtimer" id="mockTimer"><button class="small" id="mtShow" title="Show the timer">⏱ show</button></span>`;
+  const t = mtState(mk.data.mock.id);
+  return `<span class="mtimer" id="mockTimer">⏱ <b id="mtTotal">${mtFmt(t.total)}</b> · this question <b id="mtQ">${mtFmt(mk.key && t.qkey !== mk.key ? 0 : t.q)}</b>
+    <button class="small" id="mtPause" title="Pause for a break">${t.paused ? "▶ resume" : "⏸ pause"}</button>
+    <button class="small" id="mtHide" title="Hide the timer">hide</button></span>`;
+}
+function mtBind() {
+  const card = $("#mockTimer")?.closest(".card");
+  const sync = () => { card?.classList.toggle("paused", !!mtPaused()); };
+  $("#mtPause") && ($("#mtPause").onclick = () => {
+    const t = mtState(mk.data.mock.id); t.paused = !t.paused; t.last = Date.now(); mtSave(t);
+    $("#mtPause").textContent = t.paused ? "▶ resume" : "⏸ pause";
+    if (t.paused) document.querySelectorAll("audio").forEach(a => a.pause());
+    sync();
+  });
+  $("#mtHide") && ($("#mtHide").onclick = () => {
+    const t = mtState(mk.data.mock.id); t.paused = false; mtSave(t);   // hiding a paused timer resumes it
+    localStorage.mockTimerHidden = "1"; $("#mockTimer").outerHTML = mtHtml(); mtBind();
+  });
+  $("#mtShow") && ($("#mtShow").onclick = () => {
+    localStorage.mockTimerHidden = "0"; $("#mockTimer").outerHTML = mtHtml(); mtBind();
+  });
+  sync();
+}
+
 function mockNext(d) {
   for (const s of d.sets) for (let i = 0; i < s.items.length; i++)
     if (!(`${s.id}:${i}` in d.answered)) return {s, i};
   return null;
 }
 
+// Rough real-exam equivalent: each section's raw % scaled to its official maximum (the real exam
+// uses equated scaled scores, so this is only an estimate), and pass/fail by the official pass marks.
+function examEstimate(sections, sc) {
+  const pts = {};
+  for (const x of sc.sections) { const v = sections[x]; pts[x] = v && v.total ? Math.round(sc.max[x] * v.correct / v.total) : null; }
+  const known = sc.sections.every(x => pts[x] !== null);
+  const total = known ? sc.sections.reduce((n, x) => n + pts[x], 0) : null;
+  const max = sc.sections.reduce((n, x) => n + sc.max[x], 0);
+  const pass = known ? total >= sc.pass_total && sc.sections.every(x => pts[x] >= sc.pass_section[x]) : null;
+  return {pts, total, max, pass};
+}
+const verdict = e => e.pass === null ? "" : `<span class="verdict ${e.pass ? "pass" : "fail"}">${e.pass ? "合格" : "不合格"}</span>`;
+
 function renderMock() {
-  if (st.tab !== "study" || st.mode !== "mock") return;
+  if (st.tab !== "mock") return;
   const m = $("#main"), d = mk.data;
   if (mk.result) return renderMockResult(mk.result);
   if (!d.mock) {
@@ -673,10 +828,16 @@ function renderMock() {
         <b>${sz === "half" ? "Half" : "Full"} mock</b><span>~${d.sizes[sz]} questions · ${duration(d.sizes[sz])}</span></button>`).join("")}</div>
       <p class="muted">Mistakes also enter the normal review cycle. Changed your mind? You can stop a mock at any time and
         discard it, as if you never started.</p></div>
-      ${d.history.length ? `<div class="card"><h2>Past ${d.level} mocks</h2><table><tr><th>Date</th>${SECTIONS.map(x => `<th>${x}</th>`).join("")}<th></th></tr>
-        ${d.history.map(h => `<tr><td>${esc(h.finished_at.slice(5, 16))} <span class="muted">${h.size}</span></td>
-          ${SECTIONS.map(x => { const v = h.sections[x]; return `<td>${v && v.total ? Math.round(100 * v.correct / v.total) + "%" : "–"}</td>`; }).join("")}
-          <td><button class="link" data-res="${h.id}">open</button></td></tr>`).join("")}</table></div>` : ""}`;
+      ${d.history.length ? `<div class="card"><h2>Past ${d.level} mocks</h2><table class="mockhist"><tr><th>Date</th>
+          ${SECTIONS.map(x => `<th class="num">${x}<br><small>/${d.scoring.max[x]}</small></th>`).join("")}
+          <th class="num">Total<br><small>/${SECTIONS.reduce((n, x) => n + d.scoring.max[x], 0)}</small></th><th></th></tr>
+        ${d.history.map(h => { const e = examEstimate(h.sections, d.scoring);
+          return `<tr><td>${esc(h.finished_at.slice(5, 16))} <span class="muted">${h.size}</span></td>
+          ${SECTIONS.map(x => `<td class="num${e.pts[x] !== null && e.pts[x] < d.scoring.pass_section[x] ? " low" : ""}">${e.pts[x] ?? "–"}</td>`).join("")}
+          <td class="num"><b>${e.total ?? "–"}</b> ${verdict(e)}</td>
+          <td><button class="link" data-res="${h.id}">open</button></td></tr>`; }).join("")}</table>
+        <p class="muted">Estimated real-exam scores: each section's result scaled to the official points. To pass you need
+          ${d.scoring.pass_total} overall and at least ${SECTIONS.map(x => `${d.scoring.pass_section[x]} in ${x}`).join(", ")}.</p></div>` : ""}`;
     m.querySelectorAll("[data-size]").forEach(b => b.onclick = async () => {
       b.disabled = true;
       const r = await api("/api/mock/start", {size: b.dataset.size});
@@ -689,8 +850,10 @@ function renderMock() {
   const done = Object.keys(d.answered).length;
   const total = d.mock.total_items;
   const nx = mockNext(d);
-  const head = `<div class="meta"><span class="tag">📝 ${d.mock.level} ${d.mock.size} mock</span><span>${done} / ~${total}</span>
+  if (nx && mk.key !== `${nx.s.id}:${nx.i}`) { mk.key = `${nx.s.id}:${nx.i}`; mk.sel = null; mk.unsure = false; }
+  const head = `<div class="meta"><span class="tag">📝 ${d.mock.level} ${d.mock.size} mock</span><span>${nx && d.numbers?.[`${nx.s.id}:${nx.i}`] ? `Question ${d.numbers[`${nx.s.id}:${nx.i}`]} / ${total}` : `${done} / ~${total}`}</span>
       <button class="link" id="abandonBtn" style="margin-left:auto">stop mock</button></div>
+    <div class="meta">${mtHtml()}</div>
     <div class="prog"><i style="width:${Math.min(100, 100 * done / total)}%"></i></div>`;
   if (mk.stopping) {
     m.innerHTML = `<div class="card">${head}<h2>Stop this mock?</h2>
@@ -705,6 +868,7 @@ function renderMock() {
     $("#keepBtn").onclick = () => stopMock(false);
     $("#resumeBtn").onclick = () => { mk.stopping = false; renderMock(); };
     $("#abandonBtn").remove();
+    mtBind();
     return;
   }
   if (!nx) {
@@ -717,37 +881,40 @@ function renderMock() {
       <div class="row" style="justify-content:center"><button class="${waiting ? "small" : "next"}" id="finishBtn">${waiting ? "Finish now" : "See results"}</button></div></div></div>`;
     $("#finishBtn").onclick = finishMock;
     $("#abandonBtn").onclick = abandonMock;
-    if (waiting) st.waitTimer = setTimeout(() => st.mode === "mock" && st.tab === "study" && loadMock(), 8000);
+    mtBind();
+    if (waiting) st.waitTimer = setTimeout(() => st.tab === "mock" && loadMock(), 8000);
     return;
   }
   const {s, i} = nx, it = s.items[i], listening = s.category === "listening";
-  if (mk.key !== `${s.id}:${i}`) { mk.key = `${s.id}:${i}`; mk.sel = null; mk.unsure = false; }
   m.innerHTML = `<div class="card">${head}
     <div class="meta"><span class="tag">${CATS[s.category]}</span><span class="tag">${esc(s.subtype || "")}</span>
       ${s.items.length > 1 ? `<span>Question ${i + 1} / ${s.items.length}</span>` : ""}${furiControl()}</div>
     ${listening ? playerHtml(s) : ""}
-    ${s.passage ? `<div class="passage">${jp(s.passage)}</div>` : ""}
-    <div class="question">${listening ? '<span class="muted">Listen, then choose.</span>' : jp(it.question)}</div>
+    ${s.passage ? `<div class="passage">${passageHtml(s, it)}</div>` : ""}
+    <div class="question">${listening ? '<span class="muted">Listen, then choose.</span>' : questionHtml(s, it)}</div>
     <div class="opts">${it.options.map((o, k) => `<button class="opt ${mk.sel === k ? "sel" : ""}" data-i="${k}"><span class="num">${k + 1}</span>
       <span>${it.audio_options ? '<span class="muted">(audio)</span>' : jp(o)}</span></button>`).join("")}</div>
     <div class="row"><button class="unsure ${mk.unsure ? "on" : ""}" id="unsureBtn">🤔 not sure</button>
-      <button class="next" id="mockNextBtn" ${mk.sel === null ? "disabled style=\"opacity:.4\"" : ""}>Next →</button></div></div>`;
+      <button class="next" id="mockNextBtn" ${mk.sel === null ? "disabled style=\"opacity:.4\"" : ""}>Next →</button></div>
+    <div class="pausenote">Paused. Press ▶ resume to continue answering.</div></div>`;
   m.querySelectorAll(".opt").forEach(b => b.onclick = () => mockSelect(+b.dataset.i));
   $("#unsureBtn").onclick = () => { mk.unsure = !mk.unsure; $("#unsureBtn").classList.toggle("on", mk.unsure); };
   $("#mockNextBtn").onclick = mockConfirm;
   $("#abandonBtn").onclick = abandonMock;
+  mtBind();
   bindFuri();
   if (listening) setupPlayer();
 }
 
 function mockSelect(k) {
+  if (mtPaused()) return;
   mk.sel = k;
   document.querySelectorAll(".opt").forEach(b => b.classList.toggle("sel", +b.dataset.i === k));
   const n = $("#mockNextBtn"); n.disabled = false; n.style.opacity = "";
 }
 
 async function mockConfirm() {
-  if (mk.sel === null || mk.busy) return;
+  if (mk.sel === null || mk.busy || mtPaused()) return;
   mk.busy = true;
   const [sid, i] = mk.key.split(":").map(Number);
   await api("/api/answer", {set_id: sid, item: i, chosen: mk.sel, unsure: mk.unsure, mock_id: mk.data.mock.id});
@@ -781,7 +948,7 @@ async function deleteMock(id) {
 }
 
 async function openResult(id) {
-  mk.result = await api(`/api/mock/result?id=${id}`);
+  mk.result = await api(`/api/mock/result?id=${id}`); mk.showAll = false;
   renderMock();
   window.scrollTo(0, 0);
 }
@@ -790,41 +957,232 @@ function renderMockResult(r) {
   const pctOf = v => v && v.total ? Math.round(100 * v.correct / v.total) : null;
   const SECTIONS = r.scoring.sections, sc = r.scoring;
   const maxTotal = SECTIONS.reduce((n, x) => n + sc.max[x], 0);
+  const est = examEstimate(r.sections, sc);
   const all = SECTIONS.reduce((a, x) => ({correct: a.correct + (r.sections[x]?.correct || 0), total: a.total + (r.sections[x]?.total || 0)}), {correct: 0, total: 0});
   $("#main").innerHTML = `<div class="card"><div class="meta"><span class="tag">📝 ${r.level} ${r.size} mock</span><span>${esc((r.finished_at || "").slice(0, 16))}</span>
       <button class="link" id="backBtn" style="margin-left:auto">← mocks</button></div>
-    <h2>Score: ${all.correct} / ${all.total} (${pctOf(all) ?? "–"}%)</h2>
+    <h2>Real exam estimate: ${est.total ?? "–"} / ${maxTotal} ${verdict(est)}</h2>
+    ${mtState().id === r.id && mtState().total > 0 ? `<p class="muted">⏱ Time: ${mtFmt(mtState().total)} (breaks not counted)</p>` : ""}
     <div class="sec">${SECTIONS.map(x => { const v = r.sections[x], p = pctOf(v);
-      return `<div class="kpi"><div class="v">${p ?? "–"}${p !== null ? "%" : ""} <small>${v ? v.correct + "/" + v.total : ""}</small></div><div class="l">${x}</div>${accBar(p)}</div>`; }).join("")}</div>
-    <p class="muted">Raw scores, only a rough guide: the real exam converts them to scaled scores. To pass ${r.level} you need
+      return `<div class="kpi"><div class="v">${est.pts[x] ?? "–"}<small>/${sc.max[x]}</small></div><div class="l">${x}</div><div class="l">${v ? `${v.correct}/${v.total} right` : "&nbsp;"}</div>${accBar(p)}</div>`; }).join("")}</div>
+    <p class="muted">Raw score ${all.correct} / ${all.total} (${pctOf(all) ?? "–"}%). The estimate scales each section to its official
+      points; the real exam uses equated scaled scores, so treat it as a rough guide. To pass ${r.level} you need
       ${sc.pass_total}/${maxTotal} overall and at least ${SECTIONS.map(x => `${sc.pass_section[x]}/${sc.max[x]} in ${x}`).join(" and ")};
       aiming for about 60%+ in every section here gives a comfortable margin.</p>
     <table><tr><th>Type</th><th class="num">Score</th></tr>${r.slots.filter(x => x.total).map(x => `<tr><td>${esc(x.subtype)}</td>
       <td class="num">${x.correct}/${x.total}</td></tr>`).join("")}</table></div>
-  <div class="card"><h2>Mistakes and unsure answers (${r.review.length})</h2>
-    ${r.review.length ? r.review.map(reviewHtml).join("") : '<p class="muted">None. よくできました！</p>'}</div>
+  <div class="card">${reviewList(r.review, mk.showAll)}</div>
   <div class="row" style="justify-content:center"><button class="link" id="deleteMockBtn">Delete this mock (removes it and its answers)</button></div>`;
   $("#deleteMockBtn").onclick = () => deleteMock(r.id);
+  bindAsk($("#main"));
+  bindReviewList(v => { mk.showAll = v; renderMockResult(r); });
   $("#backBtn").onclick = () => { mk.result = null; loadMock(); };
 }
 
-function reviewHtml(s) {
+// Results review (mock and cram): "Mistakes & unsure" / "All" switch over reviewHtml cards.
+function reviewList(review, showAll) {
+  const missed = review.filter(x => x.missed ?? true), nMissed = missed.reduce((n, x) => n + x.marks.filter(m => !m.correct || m.unsure).length, 0);
+  const nAll = review.reduce((n, x) => n + x.items.length, 0);
+  return `<div class="seg" role="tablist">
+      <button type="button" role="tab" data-show="missed" class="${showAll ? "" : "on"}" aria-selected="${!showAll}">Mistakes &amp; unsure (${nMissed})</button>
+      <button type="button" role="tab" data-show="all" class="${showAll ? "on" : ""}" aria-selected="${!!showAll}">All (${nAll})</button></div>
+    ${showAll ? review.map(x => reviewHtml(x, true)).join("")
+      : missed.length ? missed.map(x => reviewHtml(x)).join("") : '<p class="muted">None. よくできました！</p>'}`;
+}
+function bindReviewList(redraw) {
+  $("#main").querySelectorAll("[data-show]").forEach(b => b.onclick = () => {
+    const y = window.scrollY; redraw(b.dataset.show === "all"); window.scrollTo(0, y); });
+}
+
+// ---------------------------------------------------------------- cram
+// Many exam-style questions on one topic. Claude picks the question types that fit (worker plan_cram),
+// then writes them; answers are shown right away (the normal question card, render()). Cram questions
+// are never used outside their cram, but mistakes go to the normal reviews.
+let cr = {data: null, result: null, size: 20, topic: "", stopping: false, showAll: false, loadAnswered: 0, loadItem: 0};
+
+async function loadCram() {
+  clearTimeout(st.waitTimer);
+  const d = cr.data = await api("/api/cram");
+  if (st.tab !== "cram") return;
+  if (d.need_level) { refreshStats(); return renderWelcome(); }
+  if (cr.result) return renderCramResult(cr.result);
+  if (d.cram?.status === "active" && d.next && !cr.stopping) {
+    Object.assign(st, {set: d.next.set, item: d.next.item, answered: false, unsure: false, chosen: null});
+    cr.loadAnswered = d.cram.answered; cr.loadItem = d.next.item;
+    render();
+  } else {
+    st.set = null;
+    renderCram();
+  }
+  refreshStats();
+}
+
+function cramHead() {
+  const c = cr.data.cram, k = cr.loadAnswered + (st.item - cr.loadItem) + 1;
+  return `<div class="meta"><span class="tag cramtag">📚 ${esc(c.title || c.topic)}</span><span>Question ${k} / ${Math.max(k, c.total)}</span>
+      ${c.answered ? `<span>· ${c.correct}/${c.answered} right</span>` : ""}
+      <button class="link" id="cramStop" style="margin-left:auto">stop</button></div>
+    <div class="prog"><i style="width:${Math.min(100, 100 * (k - 1) / Math.max(k, c.total))}%"></i></div>`;
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("#cramStop")) { cr.stopping = true; st.set = null; renderCram(); window.scrollTo(0, 0); }
+});
+
+function renderCram() {
+  if (st.tab !== "cram") return;
+  const m = $("#main"), d = cr.data, c = d.cram;
+  const planTags = c?.plan?.length ? `<div class="plantags">${c.plan.map(x => `<span class="tag">${esc(x.subtype)} ×${x.sets * x.items}</span>`).join("")}</div>` : "";
+  const head = c ? `<div class="meta"><span class="tag cramtag">📚 ${esc(c.title || c.topic)}</span>
+      ${c.status === "active" ? `<span>${c.answered} / ${c.total} answered</span>` : ""}</div>` : "";
+  const poll = ms => { st.waitTimer = setTimeout(() => st.tab === "cram" && !st.set && !cr.result && loadCram(), ms); };
+  if (c && cr.stopping) {
+    m.innerHTML = `<div class="card">${head}<h2>Stop this cram?</h2>
+      <div class="mockopts">
+        <button class="mockopt" id="cramFinishBtn"><b>Finish now</b><span>Keeps your ${c.answered} answer(s) and shows the results.
+          Questions not reached yet are dropped.</span></button>
+        <button class="mockopt" id="cramDiscardBtn"><b>Discard it</b><span>Deletes this cram and its answers, as if it never happened.</span></button>
+      </div>
+      <div class="row" style="justify-content:center"><button class="link" id="cramResume">← continue</button></div></div>`;
+    $("#cramFinishBtn").onclick = finishCram;
+    $("#cramDiscardBtn").onclick = discardCram;
+    $("#cramResume").onclick = () => { cr.stopping = false; loadCram(); };
+    return;
+  }
+  if (c?.status === "planning") {
+    m.innerHTML = `<div class="card">${head}<div class="empty"><div class="spinner"></div>
+      <div>Claude is choosing the question types that fit 「${esc(c.topic)}」…</div>
+      <div class="muted" style="margin-top:6px">${esc(st.stats?.worker_note || "Usually under a minute.")}</div>
+      <div class="row" style="justify-content:center"><button class="link" id="cramDiscardBtn">cancel</button></div></div></div>`;
+    $("#cramDiscardBtn").onclick = discardCram;
+    return poll(4000);
+  }
+  if (c?.status === "failed") {
+    m.innerHTML = `<div class="card">${head}<h2>The cram could not be planned</h2><p class="muted">${esc(c.error || "")}</p>
+      <div class="row" style="justify-content:center"><button class="next" id="cramRetry" style="margin:0">Try again</button>
+        <button class="link" id="cramDiscardBtn">discard</button></div></div>`;
+    $("#cramRetry").onclick = async () => { await api("/api/cram/retry", {}); loadCram(); };
+    $("#cramDiscardBtn").onclick = discardCram;
+    return;
+  }
+  if (c?.status === "active") {
+    const waiting = c.pending > 0;
+    m.innerHTML = `<div class="card">${head}<div class="empty">
+      ${waiting ? `<div class="spinner"></div><div>Claude is writing the next questions (${c.pending} set(s) to go)…</div>
+        <div class="muted" style="margin-top:6px">${esc(st.stats?.worker_note || "")}</div>`
+        : `<div>${c.answered ? "All questions answered." : "No questions could be written for this topic."}</div>`}
+      ${planTags}
+      <div class="row" style="justify-content:center"><button class="${waiting ? "small" : "next"}" id="cramFinishBtn">${waiting ? "Finish now" : "See results"}</button></div></div></div>`;
+    $("#cramFinishBtn").onclick = finishCram;
+    if (waiting) poll(5000);
+    return;
+  }
+  // no cram running: start one
+  m.innerHTML = `<div class="card"><h2>📚 Cram (${d.level})</h2>
+      <p>Pick a weak point and get a batch of real JLPT-style questions on it: Claude chooses the question types where the topic
+        fits (grammar, vocabulary, sentence order, reading, listening…) at real ${d.level} difficulty. You see the answer and
+        explanation after each question.</p>
+      <div class="cramform">
+        <input type="text" id="cramTopic" maxlength="80" placeholder="e.g. 敬語 / keigo, 〜わけ・〜はず・〜べき, katakana words" value="${esc(cr.topic)}" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other">
+        ${d.suggestions.length ? `<div class="suggest"><span class="muted">From your mistakes:</span>${d.suggestions.map(x =>
+          `<button type="button" data-topic="${esc(x.topic)}">${jp(x.topic)} <small>${esc(x.why)}</small></button>`).join("")}</div>` : ""}
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="muted">Questions</span>
+          <div class="seg" style="margin:0">${d.sizes.map(n => `<button type="button" data-size="${n}" class="${cr.size === n ? "on" : ""}">${n}</button>`).join("")}</div>
+          <button class="next" id="cramStart" style="margin:0 0 0 auto">Start cram</button></div>
+      </div>
+      <p class="muted">The first questions are ready in a minute or two; the rest arrive while you answer. Cram questions are used
+        only in their cram, so your normal questions stay random. Mistakes go into your reviews like any other.</p></div>
+    ${d.history.length ? `<div class="card"><h2>Past ${d.level} crams</h2><table><tr><th>Date</th><th>Topic</th><th class="num">Score</th><th></th></tr>
+      ${d.history.map(h => `<tr><td>${esc(h.finished_at.slice(5, 16))}</td><td>${esc(h.title || h.topic)}</td>
+        <td class="num">${h.correct}/${h.answered}${h.answered ? ` <span class="muted">${Math.round(100 * h.correct / h.answered)}%</span>` : ""}</td>
+        <td style="white-space:nowrap"><button class="link" data-again="${h.id}">again</button> <button class="link" data-res="${h.id}">open</button></td></tr>`).join("")}</table></div>` : ""}`;
+  const inp = $("#cramTopic");
+  inp.oninput = () => cr.topic = inp.value;
+  inp.onkeydown = e => { if (e.key === "Enter") $("#cramStart").click(); };
+  m.querySelectorAll("[data-topic]").forEach(b => b.onclick = () => { inp.value = cr.topic = b.dataset.topic; inp.focus(); });
+  m.querySelectorAll("[data-size]").forEach(b => b.onclick = () => {
+    cr.size = +b.dataset.size; m.querySelectorAll("[data-size]").forEach(x => x.classList.toggle("on", x === b)); });
+  $("#cramStart").onclick = async () => {
+    if (!inp.value.trim()) { inp.focus(); return toast("Type a topic first."); }
+    $("#cramStart").disabled = true;
+    const r = await api("/api/cram/start", {topic: inp.value, size: cr.size});
+    if (r.error) { $("#cramStart").disabled = false; return toast(r.error); }
+    cr.topic = "";
+    loadCram();
+  };
+  m.querySelectorAll("[data-res]").forEach(b => b.onclick = () => openCramResult(+b.dataset.res));
+  m.querySelectorAll("[data-again]").forEach(b => b.onclick = () => cramAgain(+b.dataset.again));
+}
+
+async function finishCram() {
+  const r = await api("/api/cram/finish", {});
+  cr.stopping = false;
+  if (r.error) { toast(r.error); return loadCram(); }
+  openCramResult(r.id);
+}
+async function discardCram() {
+  if (!confirm("Discard this cram and all its answers?")) return;
+  const r = await api("/api/cram/discard", {});
+  cr.stopping = false;
+  if (r.error) toast(r.error); else toast("Cram discarded.");
+  loadCram();
+}
+async function cramAgain(id) {
+  const r = await api("/api/cram/again", {id});
+  if (r.error) return toast(r.error);
+  cr.result = null; window.scrollTo(0, 0);
+  loadCram();
+}
+async function openCramResult(id) {
+  cr.result = await api(`/api/cram/result?id=${id}`); cr.showAll = false;
+  st.set = null;
+  renderCramResult(cr.result);
+  window.scrollTo(0, 0);
+}
+
+function renderCramResult(r) {
+  if (st.tab !== "cram") return;
+  const p = r.answered ? Math.round(100 * r.correct / r.answered) : null;
+  $("#main").innerHTML = `<div class="card"><div class="meta"><span class="tag cramtag">📚 ${r.level} cram</span><span>${esc((r.finished_at || "").slice(0, 16))}</span>
+      <button class="link" id="backBtn" style="margin-left:auto">← crams</button></div>
+    <h2>${esc(r.title || r.topic)}: ${r.correct} / ${r.answered} right${p !== null ? ` (${p}%)` : ""}</h2>
+    ${r.total > r.answered ? `<p class="muted">${r.total - r.answered} question(s) not answered.</p>` : ""}
+    <table><tr><th>Type</th><th class="num">Score</th></tr>${r.types.filter(x => x.total).map(x => `<tr><td>${esc(x.subtype)}</td>
+      <td class="num">${x.correct}/${x.total}</td></tr>`).join("")}</table>
+    <div class="row" style="justify-content:center"><button class="next" id="againBtn" style="margin:0">🔁 Cram again</button></div>
+    <p class="muted" style="text-align:center">New questions on the same topic.</p></div>
+  <div class="card">${reviewList(r.review, cr.showAll)}</div>
+  <div class="row" style="justify-content:center"><button class="link" id="deleteCramBtn">Delete this cram (removes it and its answers)</button></div>`;
+  bindAsk($("#main"));
+  bindReviewList(v => { cr.showAll = v; renderCramResult(r); });
+  $("#backBtn").onclick = () => { cr.result = null; loadCram(); };
+  $("#againBtn").onclick = () => cramAgain(r.id);
+  $("#deleteCramBtn").onclick = async () => {
+    if (!confirm("Delete this cram and all its answers? Your stats and reviews will be as if you never did it.")) return;
+    const x = await api("/api/cram/delete", {id: r.id});
+    if (x.error) return toast(x.error);
+    cr.result = null; toast("Cram deleted."); loadCram();
+  };
+}
+
+function reviewHtml(s, all = false) {
   const parts = s.items.map((it, i) => {
     const mark = s.marks[i];
-    if (mark.correct && !mark.unsure) return "";
-    return `<div class="question">${jp(it.question)}</div>
+    if (mark.correct && !mark.unsure && !all) return "";
+    return `<div class="question">${s.numbers ? `<span class="qno">Q${s.numbers[i]}</span>` : ""}${questionHtml(s, it)}</div>
       <div class="opts">${it.options.map((o, k) => `<div class="opt ${k === it.answer ? "right" : k === mark.chosen ? "wrong" : ""}">
         <span class="num">${k + 1}</span><span>${jp(o)}</span></div>`).join("")}</div>
-      <div class="result ${mark.correct ? "ok" : "bad"}"><b>${mark.chosen === null ? "Not answered" : mark.correct ? "Correct, but unsure" : "Wrong"}</b>${jp(it.explanation)}</div>
-      ${s.script ? transcript(s, it, it.answer) : ""}`;
+      <div class="result ${mark.correct ? "ok" : "bad"}"><b>${mark.chosen === null ? "Not answered" : mark.correct ? (mark.unsure ? "Correct, but unsure" : "Correct") : "Wrong"}</b>${jp(it.explanation)}</div>
+      ${s.script ? transcript(s, it, it.answer) : ""}
+      ${askButton(s.id, i, mark.chosen)}`;
   }).join("");
   return `<div class="mistake"><div class="meta"><span class="tag">${CATS[s.category]}</span><span class="tag">${esc(s.subtype || "")}</span></div>
     ${s.audio ? `<audio controls preload="none" src="/audio/${esc(s.audio)}" style="width:100%;margin-bottom:8px"></audio>` : ""}
-    ${s.passage ? `<details><summary class="muted">Passage</summary><div class="passage">${jp(s.passage)}</div></details>` : ""}${parts}</div>`;
+    ${s.passage ? `<details><summary class="muted">Passage</summary><div class="passage">${passageHtml(s)}</div></details>` : ""}${parts}</div>`;
 }
 
 document.addEventListener("keydown", e => {
-  if (st.tab === "study" && st.mode === "mock" && mk.data?.mock && !mk.result && !e.target.matches("input,select,textarea")) {
+  if (st.tab === "mock" && mk.data?.mock && !mk.result && !e.target.matches("input,select,textarea")) {
+    if (mtPaused()) return;
     if (/^[1-4]$/.test(e.key) && document.querySelector(`.opt[data-i="${+e.key - 1}"]`)) mockSelect(+e.key - 1);
     else if (e.key === "Enter") mockConfirm();
     else if (e.key === "p") $("#playBtn")?.click();
@@ -832,7 +1190,7 @@ document.addEventListener("keydown", e => {
   }
 });
 document.addEventListener("keydown", e => {
-  if (st.tab !== "study" || !st.set || e.target.matches("input,select,textarea")) return;
+  if ((st.tab !== "study" && st.tab !== "cram") || !st.set || e.target.matches("input,select,textarea")) return;
   if (!st.answered && /^[1-4]$/.test(e.key) && +e.key <= st.set.items[st.item].options.length) answer(+e.key - 1);
   else if (st.answered && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); next(); }
   else if (e.key === "p") $("#playBtn")?.click();
@@ -840,8 +1198,8 @@ document.addEventListener("keydown", e => {
 });
 
 function jobLabel(j) {
-  const why = {auto: "auto", mock: "mock exam", request: "asked"}[j.origin] || j.origin;
-  return `<b>${esc(j.level || "")}</b> ${CATS[j.category]} <span class="muted">${why}${j.focus && j.origin !== "mock" ? " · " + esc(j.focus) : ""}</span>`;
+  const why = {auto: "auto", mock: "mock exam", request: "asked", cram: "cram"}[j.origin] || j.origin;
+  return `<b>${esc(j.level || "")}</b> ${CATS[j.category]} <span class="muted">${why}${j.focus && j.origin !== "mock" && j.origin !== "cram" ? " · " + esc(j.focus) : ""}</span>`;
 }
 
 function pct(ok, n) { return n ? Math.round(100 * ok / n) : null; }
@@ -883,7 +1241,9 @@ function settingsCard() {
         <span>${i + 1}.</span><input type="number" min="1" max="999" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" value="${n}" data-step="${i}">
         <select data-stepunit="${i}">${UNITS.map(([u]) => `<option ${u === unit ? "selected" : ""}>${u}</option>`).join("")}</select>
         ${d.review_steps.length > 1 ? `<button type="button" class="small" data-steprm="${i}" aria-label="Remove step">✕</button>` : "<span></span>"}</div>`; }).join("")}
-      ${d.review_steps.length < 5 ? '<div><button type="button" class="small" id="stepAdd">+ Add step</button></div>' : ""}</div></div>
+      ${d.review_steps.length < 5 ? '<div><button type="button" class="small" id="stepAdd">+ Add step</button></div>' : ""}</div>
+      <div class="dangerrow"><button type="button" class="danger" id="dropAllBtn" ${st.stats?.reviews_waiting ? "" : "disabled"}>Clear all reviews${st.stats?.reviews_waiting ? ` (${st.stats.reviews_waiting})` : ""}</button>
+        <span class="muted">Marks every ${esc(st.stats?.level || "")} question now in the review cycle as "don't review again". Your answers and stats stay; new mistakes start new reviews.</span></div></div>
     <div><div class="lbl">Questions kept ready</div><div class="seg" style="margin-top:4px">${[["small", "Small"], ["normal", "Normal"], ["large", "Large"]]
       .map(([k, t]) => `<button type="button" class="small${d.stock === k ? " on" : ""}" data-stock="${k}">${t}</button>`).join("")}</div>
       <span class="muted">How many unseen questions per section Claude keeps written in advance. Large means less waiting on long study days, but uses more Claude usage.</span></div>
@@ -914,6 +1274,14 @@ function bindSettings() {
   const add = $("#stepAdd");
   if (add) add.onclick = () => { const last = d.review_steps.at(-1); d.review_steps.push(Math.min(last * 2, 525600)); redraw(); };
   document.querySelectorAll("[data-stock]").forEach(el => el.onclick = () => { d.stock = el.dataset.stock; redraw(); });
+  $("#dropAllBtn").onclick = async () => {
+    const n = st.stats?.reviews_waiting || 0;
+    if (!n || !confirm(`Clear all ${n} ${st.stats.level} reviews?\n\nThey will never come back for review. This can't be undone.`)) return;
+    const r = await api("/api/review/drop_all", {});
+    if (r.error) return toast(r.error);
+    toast(`${r.n} question(s) removed from reviews.`);
+    renderStats();
+  };
   $("#setReset").onclick = () => { st.settings = {model: "opus", pause_5h: 85, pause_week: 90, review_steps: [10, 1440, 4320],
                                                   stock: "normal", schedule: "studying"}; redraw(); };
   $("#setSave").onclick = async () => {
@@ -926,7 +1294,7 @@ function bindSettings() {
 async function renderStats() {
   await refreshStats();
   if (st.profile.text === null) st.profile.text = (await api("/api/profile")).text ?? "";
-  if (st.tab === "study") return;
+  if (QUESTION_TABS.includes(st.tab)) return;
   if (!st.stats.level) return renderWelcome();
   const P = st.tab === "profile", S = st.tab === "settings";
   const s = st.stats, workerOn = s.worker_seen && (Date.now() - new Date(s.worker_seen.replace(" ", "T"))) < 90000;
@@ -1033,8 +1401,8 @@ function bindGenerate(s) {
   };
 }
 
-setInterval(() => { if (st.tab === "study" && !document.hidden) refreshStats(); }, 60000);
-setInterval(() => { if (st.tab !== "study" && !document.hidden && !document.activeElement.matches("input,select,textarea")) renderStats(); }, 10000);
+setInterval(() => { if (QUESTION_TABS.includes(st.tab) && !document.hidden) refreshStats(); }, 60000);
+setInterval(() => { if (!QUESTION_TABS.includes(st.tab) && !document.hidden && !document.activeElement.matches("input,select,textarea")) renderStats(); }, 10000);
 applyFuri();
 renderModes();
 loadNext();

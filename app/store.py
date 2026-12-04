@@ -19,7 +19,8 @@ def init(path):
     with connect(path) as conn:
         conn.executescript((HERE / "schema.sql").read_text())
         added = [("sets", "level TEXT"), ("jobs", "level TEXT"), ("mocks", "level TEXT"), ("answers", "mock_id INTEGER"),
-                 ("sets", "no_review INTEGER NOT NULL DEFAULT 0")]
+                 ("sets", "no_review INTEGER NOT NULL DEFAULT 0"), ("sets", "cram_id INTEGER"),
+                 ("jobs", "cram_id INTEGER"), ("answers", "cram_id INTEGER")]
         for table, coldef in added:
             cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
             if coldef.split()[0] not in cols:

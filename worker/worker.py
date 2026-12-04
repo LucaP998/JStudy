@@ -97,6 +97,11 @@ NARRATOR = 30
 MALE = [13, 11, 21]       # 青山龍星, 玄野武宏, 剣崎雌雄
 FEMALE = [14, 20, 10]     # 冥鳴ひまり, もち子さん, 雨晴はう
 PAUSE_LINE, PAUSE_BLOCK = 0.6, 1.4        # seconds of silence between lines / sections
+# Speaking speed per level, in mora per second from a speaker's first to last sound (short pauses inside
+# a turn included). Measured means of the official JLPT practice audio (Yoshimura et al., JSiSE 2023:
+# N1 7.07, N2 6.76, N3 6.15, N4 5.59, N5 5.05) plus 5%, so practice is a little harder than the exam.
+# make_audio scales each set's speech to this (VOICEVOX at 1.0 is ~7 mora/s, i.e. N1 speed).
+LEVEL_RATE = {"N1": 7.4, "N2": 7.1, "N3": 6.45, "N4": 5.85, "N5": 5.3}
 
 # Format rules per category (the same at every level; the level's subtypes,
 # lengths and shares are added from app/levels.py).
@@ -201,6 +206,21 @@ SCHEMA_JSON = {
         "required": ["subtype", "target", "items"]}}},
     "required": ["sets"],
 }
+
+# Cram planner: which question types can practise the student's topic, and how many sets of each.
+CRAM_PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "plan": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"category": {"type": "string", "enum": list(levels.CATEGORIES)},
+                           "subtype": {"type": "string"}, "sets": {"type": "integer", "minimum": 1},
+                           "angle": {"type": "string"}},
+            "required": ["category", "subtype", "sets", "angle"]}}},
+    "required": ["title", "plan"],
+}
+CRAM_TYPES_MAX = 7                        # question types per cram
 
 RUBY = re.compile(r"\[([^|\]]+)\|[^\]]+\]")
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -524,7 +544,7 @@ def variety_briefs(conn, level, category, n):
     return out
 
 
-def build_prompt(conn, level, category, n, focus):
+def build_prompt(conn, level, category, n, focus, cram_id=None):
     targets = [r[0] for r in conn.execute(
         "SELECT target FROM sets WHERE level = ? AND category = ? AND target IS NOT NULL ORDER BY id DESC LIMIT ?",
         (level, category, AVOID_TARGETS))]
@@ -535,16 +555,23 @@ def build_prompt(conn, level, category, n, focus):
     if profile:
         parts.append("# About the student (written by the student; adapt to it, but every question must "
                      "still look like a real JLPT " + level + " question)\n" + profile)
-    mistakes = recent_mistakes(conn, level, category)
+    # A cram practises one topic: no mixing in old mistakes, and targets may repeat across crams
+    # (narrow topics have few), only not inside the same cram.
+    mistakes = [] if cram_id else recent_mistakes(conn, level, category)
+    if cram_id:
+        targets = [r[0] for r in conn.execute(
+            "SELECT target FROM sets WHERE cram_id = ? AND target IS NOT NULL", (cram_id,))]
     if mistakes:
         parts.append("# The student's most recent mistakes in this category (newest first)\n"
                      + "\n".join(mistakes)
                      + "\n\nAt most a quarter of the new sets (and at most ONE set per mistake) should practise "
                        "these points or the words they were confused with, in NEW sentences. Do not copy these questions.")
     if targets:
-        parts.append("# Targets already used recently: do NOT use any of these as a target again (only exception: "
-                     "a word from the mistakes list above, once). Never use the same target twice in one batch.\n"
-                     + "、".join(dict.fromkeys(targets)))
+        parts.append(("# Targets already used in this cram session: test different points or words now. "
+                      if cram_id else
+                      "# Targets already used recently: do NOT use any of these as a target again (only exception: "
+                      "a word from the mistakes list above, once). ")
+                     + "Never use the same target twice in one batch.\n" + "、".join(dict.fromkeys(targets)))
     if category in VARIED_CATEGORIES:
         parts.append(variety_briefs(conn, level, category, n))
     if focus:
@@ -593,6 +620,13 @@ def run_job(conn, job):
             conn.execute("UPDATE jobs SET status = 'pending' WHERE id = ?", (job["id"],))
             conn.commit()
             return
+        if job["origin"] == "cram" and not conn.execute(
+                "SELECT 1 FROM crams WHERE id = ? AND status = 'active'", (job["cram_id"],)).fetchone():
+            log(f"job {job['id']}: its cram was finished or discarded, stopping")
+            conn.execute("UPDATE jobs SET status = 'cancelled', finished_at = datetime('now','localtime') "
+                         "WHERE id = ?", (job["id"],))
+            conn.commit()
+            return
         if job["origin"] == "auto" and store.current_level(conn) != level:
             log(f"job {job['id']}: level switched away from {level}, stopping")
             conn.execute("UPDATE jobs SET status = 'cancelled', finished_at = datetime('now','localtime') "
@@ -604,7 +638,8 @@ def run_job(conn, job):
         log(f"job {job['id']}: asking Claude for {n} {level} {cat} set(s)")
         t0 = time.time()
         try:
-            sets = run_claude(build_prompt(conn, level, cat, n, job["focus"]), store.get_settings(conn)["model"])
+            sets = run_claude(build_prompt(conn, level, cat, n, job["focus"], job["cram_id"]),
+                              store.get_settings(conn)["model"])
         except Exception as exc:
             failures += 1
             log(f"job {job['id']}: Claude failed ({exc})")
@@ -623,10 +658,10 @@ def run_job(conn, job):
         for s in good[:remaining]:
             data = {k: s.get(k) for k in ("passage", "script", "items") if s.get(k)}
             conn.execute(
-                "INSERT INTO sets (level, category, subtype, target, data, origin, job_id, status) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO sets (level, category, subtype, target, data, origin, job_id, cram_id, status) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 (level, cat, s["subtype"], s["target"], json.dumps(data, ensure_ascii=False), origin, job["id"],
-                 "needs_audio" if cat == "listening" else "ready"))
+                 job["cram_id"], "needs_audio" if cat == "listening" else "cram" if origin == "cram" else "ready"))
         made = min(len(good), remaining)
         remaining -= made
         conn.execute("UPDATE jobs SET made = made + ? WHERE id = ?", (made, job["id"]))
@@ -655,9 +690,9 @@ def top_up_plan(conn, level, settings):
         low, fill = max(1, round(low * k)), max(1, round(fill * k))
         unseen = conn.execute(
             """SELECT COUNT(*) FROM sets WHERE level = ? AND category = ? AND status IN ('ready', 'needs_audio')
-               AND id NOT IN (SELECT set_id FROM answers)""", (level, cat)).fetchone()[0]
+               AND origin != 'cram' AND id NOT IN (SELECT set_id FROM answers)""", (level, cat)).fetchone()[0]
         coming = conn.execute("SELECT COALESCE(SUM(count - made), 0) FROM jobs WHERE level = ? AND category = ? "
-                              "AND status IN ('pending', 'running')", (level, cat)).fetchone()[0]
+                              "AND status IN ('pending', 'running') AND origin != 'cram'", (level, cat)).fetchone()[0]
         if unseen + coming < low:
             plan[cat] = fill - unseen - coming
     return plan
@@ -701,28 +736,45 @@ def ensure_engine(conn):
     raise RuntimeError("VOICEVOX did not start")
 
 
-def synth(text, speaker):
+def audio_query(text, speaker):
     q = urllib.parse.urlencode({"text": text, "speaker": speaker})
     req = urllib.request.Request(f"{VOICEVOX}/audio_query?{q}", method="POST")
-    query = urllib.request.urlopen(req, timeout=120).read()
-    req = urllib.request.Request(f"{VOICEVOX}/synthesis?speaker={speaker}", data=query, method="POST",
-                                 headers={"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=120).read())
+
+
+def synth(query, speaker):
+    req = urllib.request.Request(f"{VOICEVOX}/synthesis?speaker={speaker}", data=json.dumps(query).encode(),
+                                 method="POST", headers={"Content-Type": "application/json"})
     with wave.open(io.BytesIO(urllib.request.urlopen(req, timeout=300).read())) as w:
         return w.getparams(), w.readframes(w.getnframes())
+
+
+def speech_rate(queries):
+    """Mora per second of these audio queries at speed 1.0 (pauses inside a line included)."""
+    moras = secs = 0
+    for q in queries:
+        for ph in q["accent_phrases"]:
+            for m in ph["moras"]:
+                moras += 1
+                secs += (m.get("consonant_length") or 0) + m["vowel_length"]
+            if ph.get("pause_mora"):
+                secs += ph["pause_mora"]["vowel_length"]
+    return moras / secs if secs else None
 
 
 NUMBERS = ["いち", "に", "さん", "よん"]
 
 
 def audio_segments(s):
-    """[(speaker_id, text, pause_after)] for one listening set."""
+    """[(speaker_id, text, pause_after, option_index or None)] for one listening set. Spoken options
+    (audio_options) are tagged with their index, so make_audio can note where each one is."""
     male, female = random.choice(MALE), random.choice(FEMALE)
     voice = {"N": NARRATOR, "M": male, "F": female}
     segs, script = [], s["script"]
     for i, line in enumerate(script):
         nxt = script[i + 1]["speaker"] if i + 1 < len(script) else None
         pause = PAUSE_BLOCK if "N" in (line["speaker"], nxt) else PAUSE_LINE
-        segs.append((voice[line["speaker"]], plain(line["text"]), pause))
+        segs.append((voice[line["speaker"]], plain(line["text"]), pause, None))
     item = s["items"][0]
     if item.get("audio_options"):
         if s.get("subtype") == "即時応答":
@@ -730,22 +782,38 @@ def audio_segments(s):
             reply = female if first == "M" else male
         else:
             reply = NARRATOR
-        segs[-1] = (*segs[-1][:2], PAUSE_BLOCK)
-        for n, opt in zip(NUMBERS, item["options"]):
-            segs.append((NARRATOR, n, 0.5))
-            segs.append((reply, plain(opt), PAUSE_LINE + 0.4))
+        segs[-1] = (*segs[-1][:2], PAUSE_BLOCK, None)
+        for k, (n, opt) in enumerate(zip(NUMBERS, item["options"])):
+            segs.append((NARRATOR, n, 0.5, k))
+            segs.append((reply, plain(opt), PAUSE_LINE + 0.4, k))
     return segs
 
 
-def make_audio(set_row):
+def make_audio(set_row, name=None):
+    """Record a listening set to data/audio at its level's speed (LEVEL_RATE). Returns (file name,
+    option_times, rate): option_times are, for spoken options, [[start, end], ...] in seconds (from the
+    number word to the end of the option), else None; rate is the target mora/s used."""
     s = {**json.loads(set_row["data"]), "subtype": set_row["subtype"]}
-    params, frames = None, []
-    for speaker, text, pause in audio_segments(s):
-        p, f = synth(text, speaker)
+    segs = audio_segments(s)
+    queries = [audio_query(text, speaker) for speaker, text, _, _ in segs]
+    # one speed factor for the whole set, from the speakers' lines (not the narrator's), so the
+    # natural differences between lines and speakers stay
+    rate = LEVEL_RATE.get(set_row["level"], LEVEL_RATE["N1"])
+    natural = speech_rate([q for q, (spk, _, _, opt) in zip(queries, segs) if spk != NARRATOR and opt is None]) \
+        or speech_rate(queries)
+    scale = min(1.3, max(0.6, rate / natural)) if natural else 1.0
+    params, frames, t, spans = None, [], 0.0, {}
+    for (speaker, text, pause, opt), q in zip(segs, queries):
+        q["speedScale"] = scale
+        p, f = synth(q, speaker)
         params = params or p
         frames += [f, b"\0" * int(p.framerate * p.sampwidth * p.nchannels * pause)]
+        length = len(f) / (p.framerate * p.sampwidth * p.nchannels)
+        if opt is not None:
+            spans.setdefault(opt, [round(t, 2), 0])[1] = round(t + length, 2)
+        t += length + pause
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-    name = f"set{set_row['id']}.mp3"
+    name = name or f"set{set_row['id']}.mp3"
     wav = io.BytesIO()
     with wave.open(wav, "wb") as w:
         w.setparams(params)
@@ -753,7 +821,19 @@ def make_audio(set_row):
     subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "wav", "-i", "pipe:0",
                     "-ac", "1", "-b:a", "64k", str(AUDIO_DIR / name)],
                    input=wav.getvalue(), check=True, timeout=120)
-    return name
+    return name, [spans[k] for k in sorted(spans)] or None, rate
+
+
+def with_audio_info(data_json, times, rate):
+    """The set's data JSON with option_times added to its item (spoken options only) and the
+    speaking rate the audio was recorded at."""
+    data = json.loads(data_json)
+    if times:
+        data["items"][0]["option_times"] = times
+    else:
+        data["items"][0].pop("option_times", None)
+    data["audio_rate"] = rate
+    return json.dumps(data, ensure_ascii=False)
 
 
 def make_pending_audio(conn):
@@ -764,13 +844,42 @@ def make_pending_audio(conn):
     for r in rows:
         set_meta(conn, "worker_note", f"Recording listening audio ({len(rows)} left)…")
         try:
-            name = make_audio(r)
-            conn.execute("UPDATE sets SET audio = ?, status = 'ready' WHERE id = ?", (name, r["id"]))
+            name, times, rate = make_audio(r)
+            conn.execute("UPDATE sets SET audio = ?, data = ?, "
+                         "status = CASE origin WHEN 'cram' THEN 'cram' ELSE 'ready' END WHERE id = ?",
+                         (name, with_audio_info(r["data"], times, rate), r["id"]))
             log(f"audio for set {r['id']} done")
         except Exception as exc:
             log(f"audio for set {r['id']} failed: {exc}")
             conn.execute("UPDATE sets SET status = 'audio_failed', flag_note = ? WHERE id = ?",
                          (str(exc)[:300], r["id"]))
+        conn.commit()
+    set_meta(conn, "engine_used", datetime.now().strftime(TIME_FMT))
+
+
+def rerecord_audio(conn, limit=3):
+    """Listening sets recorded at another speed than their level's LEVEL_RATE (or before option_times
+    existed): record them again, a few per idle pass. New file name with the rate in it, because browsers
+    cache audio for a year. The old file stays in data/audio (unused) until removed by hand."""
+    todo = []
+    for r in conn.execute("SELECT * FROM sets WHERE audio IS NOT NULL AND category = 'listening' ORDER BY id"):
+        data = json.loads(r["data"])
+        it = data["items"][0]
+        if data.get("audio_rate") != LEVEL_RATE.get(r["level"]) or (it.get("audio_options") and not it.get("option_times")):
+            todo.append(r)
+    if not todo:
+        return
+    ensure_engine(conn)
+    for r in todo[:limit]:
+        set_meta(conn, "worker_note", f"Re-recording listening audio at exam speed ({len(todo)} left)…")
+        try:
+            rate = LEVEL_RATE.get(r["level"], LEVEL_RATE["N1"])
+            name, times, rate = make_audio(r, f"set{r['id']}-r{round(rate * 100)}.mp3")
+            conn.execute("UPDATE sets SET audio = ?, data = ? WHERE id = ?",
+                         (name, with_audio_info(r["data"], times, rate), r["id"]))
+            log(f"audio for set {r['id']} re-recorded at {rate} mora/s")
+        except Exception as exc:
+            log(f"re-recording set {r['id']} failed: {exc}")
         conn.commit()
     set_meta(conn, "engine_used", datetime.now().strftime(TIME_FMT))
 
@@ -804,17 +913,102 @@ def one_pass(conn):
                 top_up(conn, level, plan)
     # Mock exam and "Generate more" jobs first (in order); above the usage
     # brake or during a mock only those run.
+    cram = conn.execute("SELECT * FROM crams WHERE status = 'planning' ORDER BY id LIMIT 1").fetchone()
+    if cram:
+        plan_cram(conn, cram)
     job = conn.execute(f"""SELECT * FROM jobs WHERE status IN ('pending', 'running')
-                           {"AND origin IN ('request', 'mock')" if paused or in_mock else ""}
-                           ORDER BY origin NOT IN ('request', 'mock'), level IS NOT ?, id LIMIT 1""",
+                           {"AND origin IN ('request', 'mock', 'cram')" if paused or in_mock else ""}
+                           ORDER BY origin NOT IN ('request', 'mock', 'cram'), level IS NOT ?, id LIMIT 1""",
                        (level,)).fetchone()
     if job:
         run_job(conn, job)
     make_pending_audio(conn)
+    if not job:
+        rerecord_audio(conn)
     maybe_stop_engine(conn)
     set_meta(conn, "auto_paused", paused)
     set_meta(conn, "worker_note", "")
-    return bool(job)
+    return bool(job or cram)
+
+
+# ---------------------------------------------------------------------- cram
+
+def cram_plan_prompt(level, topic, size):
+    types = "\n".join(f"- {cat} / {name} ({items} question{'s' if items > 1 else ''} per set): "
+                      + (levels._integrated(cat, level) if name == "統合理解" else levels.subtype_desc(level, name, items))
+                      for cat, name, _, _, items in levels.subtypes(level))
+    return f"""You plan a "cram" session for a student preparing for the JLPT {level}: about {size} exam-style
+questions that all practise ONE topic the student chose, so they can work on a weak point.
+
+Topic (typed by the student, may be in English, Japanese or a mix): {topic}
+
+The real JLPT {level} question types (category / subtype):
+{types}
+
+Choose the question types that can test this topic NATURALLY in their authentic format, and how many
+sets of each. Rules:
+- Only types where the topic genuinely fits. Keigo, for example: 文法形式の判断, 文の組み立て, 文脈規定 (keigo verbs),
+  即時応答 (polite replies), 文章の文法 or 内容理解 as a business letter or email. NOT 漢字読み just to fill
+  the count. A vocabulary field (e.g. weather words) fits the vocabulary types and maybe reading/listening.
+- Use several types (3 to {CRAM_TYPES_MAX}) when the topic allows, to practise it from different angles,
+  mixing sections where it makes sense.
+- Total questions (sets × questions per set) close to {size}, never more than {size + 4}.
+  Passage types have several questions per set, so use at most 1–2 such sets.
+- category and subtype exactly as written in the list above.
+- angle: one or two sentences telling the question writer exactly what to practise in that type for
+  this topic (which forms, contrasts or confusions), at real {level} difficulty, never harder.
+- title: a short name for the session, e.g. "敬語 (keigo)" or "〜わけ / 〜はず / 〜べき".
+If the topic is not something the JLPT {level} tests, interpret it as the closest {level} topic."""
+
+
+def plan_cram(conn, cram):
+    """Turn a new cram into question jobs (origin 'cram'), via one Claude call that picks the types."""
+    set_meta(conn, "worker_note", f"Claude is planning the cram on 「{cram['topic']}」…")
+    log(f"cram {cram['id']}: planning 「{cram['topic']}」")
+    try:
+        out = claude_call(cram_plan_prompt(cram["level"], cram["topic"], cram["size"]),
+                          store.get_settings(conn)["model"], CRAM_PLAN_SCHEMA).get("structured_output") or {}
+    except Exception as exc:
+        log(f"cram {cram['id']}: planning failed ({exc})")
+        conn.execute("UPDATE crams SET status = 'failed', error = ? WHERE id = ?", (str(exc)[:300], cram["id"]))
+        conn.commit()
+        return
+    known = {(c, name): items for c, name, _, _, items in levels.subtypes(cram["level"])}
+    plan, total = [], 0
+    for p in (out.get("plan") or [])[:CRAM_TYPES_MAX]:
+        sub = levels.canonical_subtype(cram["level"], p.get("category"), p.get("subtype"))
+        items = known.get((p.get("category"), sub))
+        if not items or any(x["subtype"] == sub and x["category"] == p["category"] for x in plan):
+            continue
+        sets = max(1, int(p.get("sets") or 1))
+        sets = min(sets, max(1, (cram["size"] + 4 - total) // items))
+        if total + sets * items > cram["size"] + 4:
+            continue
+        plan.append({"category": p["category"], "subtype": sub, "sets": sets, "items": items,
+                     "angle": str(p.get("angle", ""))[:400]})
+        total += sets * items
+    if not plan:
+        conn.execute("UPDATE crams SET status = 'failed', error = ? WHERE id = ?",
+                     ("Claude found no JLPT question type for this topic. Try wording it differently.", cram["id"]))
+        conn.commit()
+        return
+    plan.sort(key=lambda x: levels.CATEGORIES.index(x["category"]))
+    # one job per category (fewer Claude calls), listing its subtypes
+    by_cat = {}
+    for x in plan:
+        by_cat.setdefault(x["category"], []).append(x)
+    for cat, xs in by_cat.items():
+        lines = "\n".join(f"- {x['sets']} set(s) of 「{x['subtype']}」 (use exactly that text as the subtype field): {x['angle']}"
+                          for x in xs)
+        focus = (f"CRAM SESSION on the topic 「{cram['topic']}」: every set must practise this topic, while still looking "
+                 f"exactly like a real JLPT {cram['level']} question of its type (same format and difficulty, never "
+                 f"harder). Write:\n{lines}")
+        conn.execute("INSERT INTO jobs (level, category, count, focus, origin, cram_id) VALUES (?, ?, ?, ?, 'cram', ?)",
+                     (cram["level"], cat, sum(x["sets"] for x in xs), focus, cram["id"]))
+    conn.execute("UPDATE crams SET status = 'active', plan = ?, title = ?, error = NULL WHERE id = ?",
+                 (json.dumps(plan, ensure_ascii=False), str(out.get("title") or cram["topic"])[:80], cram["id"]))
+    conn.commit()
+    log(f"cram {cram['id']}: {total} questions in {len(plan)} types")
 
 
 def main():

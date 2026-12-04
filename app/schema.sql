@@ -11,10 +11,11 @@ CREATE TABLE IF NOT EXISTS sets (
     subtype     TEXT,               -- e.g. 漢字読み, 文脈規定, 即時応答 (exact names from levels.py)
     target      TEXT,               -- word / grammar point tested (dedup, stats)
     data        TEXT NOT NULL,      -- JSON payload
-    origin      TEXT NOT NULL DEFAULT 'auto',   -- auto | request | mock
+    origin      TEXT NOT NULL DEFAULT 'auto',   -- auto | request | mock | cram
     job_id      INTEGER,
     audio       TEXT,               -- mp3 file name in data/audio (listening)
-    status      TEXT NOT NULL DEFAULT 'ready',  -- ready | needs_audio | audio_failed | flagged | mock | retired
+    status      TEXT NOT NULL DEFAULT 'ready',  -- ready | needs_audio | audio_failed | flagged | mock | cram | retired
+                                    -- (cram = written for a cram session: never in normal study or mocks)
     flag_note   TEXT,
     no_review   INTEGER NOT NULL DEFAULT 0,     -- 1 = "don't review again" (left the review cycle)
     created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
@@ -38,7 +39,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     category    TEXT NOT NULL,
     count       INTEGER NOT NULL,
     focus       TEXT,
-    origin      TEXT NOT NULL,      -- auto | request | mock
+    origin      TEXT NOT NULL,      -- auto | request | mock | cram
     status      TEXT NOT NULL DEFAULT 'pending',  -- pending | running | done | failed | cancelled
     made        INTEGER NOT NULL DEFAULT 0,
     error       TEXT,
@@ -55,6 +56,23 @@ CREATE TABLE IF NOT EXISTS mocks (
     size        TEXT NOT NULL,          -- full | half
     status      TEXT NOT NULL DEFAULT 'active',   -- active | done | abandoned
     plan        TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    finished_at TEXT
+);
+
+-- Cram sessions: many questions on one topic (e.g. 敬語), with answers shown right away.
+-- The worker plans them (status planning -> active: which question types fit the topic,
+-- saved in plan as [{category, subtype, sets, items, angle}]) and writes their sets
+-- (sets.cram_id, status 'cram'). Answers carry answers.cram_id.
+CREATE TABLE IF NOT EXISTS crams (
+    id          INTEGER PRIMARY KEY,
+    level       TEXT NOT NULL,
+    topic       TEXT NOT NULL,          -- as typed by the student
+    title       TEXT,                   -- short name from the planner
+    size        INTEGER NOT NULL,       -- questions asked for
+    status      TEXT NOT NULL DEFAULT 'planning',  -- planning | active | done | failed
+    plan        TEXT,
+    error       TEXT,
     created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     finished_at TEXT
 );

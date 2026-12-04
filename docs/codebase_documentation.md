@@ -104,10 +104,11 @@ rows written before levels existed.
 | `subtype` | Exact JLPT question-type name from `levels.py`, e.g. `漢字読み`, `即時応答` |
 | `target` | The word or grammar point tested. Used to avoid repeats and to list mistakes |
 | `data` | JSON payload, see below |
-| `origin` | `auto` (top-up), `request` ("Generate more"), `mock` (written for a running mock) |
+| `origin` | `auto` (top-up), `request` ("Generate more"), `mock` (written for a running mock), `cram` (written for a cram) |
 | `job_id` | The job that produced it |
+| `cram_id` | The cram it was written for (cram sets only) |
 | `audio` | mp3 file name in `data/audio` (listening only) |
-| `status` | `ready`, `needs_audio`, `audio_failed`, `flagged` (reported), `mock` (reserved by the active mock), `retired` |
+| `status` | `ready`, `needs_audio`, `audio_failed`, `flagged` (reported), `mock` (reserved by the active mock), `cram` (belongs to a cram: never a new question in study or mocks, but can come back as a review), `retired` |
 | `flag_note` | Text of the report, or the audio error |
 | `no_review` | 1 = "Don't review again" |
 
@@ -118,7 +119,9 @@ The `data` payload:
   "passage": "optional, reading / text grammar",
   "script": [{"speaker": "N|M|F", "text": "..."}],
   "items": [{"question": "...", "options": ["...", "...", "...", "..."],
-             "answer": 2, "explanation": "...", "audio_options": false}]
+             "answer": 2, "explanation": "...", "audio_options": false,
+             "option_times": [[6.75, 10.27], "..."]}],
+  "audio_rate": 6.45
 }
 ```
 
@@ -140,6 +143,7 @@ The `data` payload:
 | `correct` | 1 if right |
 | `unsure` | 1 if 🤔 was on (counts like a mistake for reviews) |
 | `mock_id` | Set if answered inside a mock exam |
+| `cram_id` | Set if answered inside a cram (the cram's score uses the first answer per question) |
 
 **`jobs`**: the generation queue.
 
@@ -148,7 +152,8 @@ The `data` payload:
 | `level`, `category`, `count` | What to write |
 | `made` | How many have been written so far |
 | `focus` | Free text added to the prompt ("Generate more" focus, or the mock's subtype) |
-| `origin` | `auto`, `request` or `mock` |
+| `origin` | `auto`, `request`, `mock` or `cram` |
+| `cram_id` | The cram it writes for (`cram` jobs) |
 | `status` | `pending`, `running`, `done`, `failed` or `cancelled` |
 | `error` | Error text when `failed` |
 
@@ -158,6 +163,12 @@ The `data` payload:
 - `status` is `active`, `done` or `abandoned`.
 - While a mock is active, its sets have status `mock` so normal study can't show them. They go back to
   `ready` when it ends.
+
+**`crams`**: cram sessions (many questions on one topic).
+
+- `topic` as typed, `title` a short name from the planner, `size` the questions asked for (10, 20, 30).
+- `status`: `planning` (waiting for the worker), `active`, `failed` (planning failed, `error` says why), `done`.
+- `plan`: JSON `[{category, subtype, sets, items, angle}]`, written by the worker's planner.
 
 **`asks`**: "Ask Claude" questions.
 
@@ -216,10 +227,11 @@ A `ThreadingHTTPServer` with one `Handler` class:
 | `GET /static/<file>`, `/favicon.ico` | Icons and manifest |
 | `GET /audio/<file>.mp3` | Listening audio, with HTTP Range support (iOS Safari needs it) |
 | `GET /api/next?mode=&exclude=` | Next set to show. `mode` is `mix`, `review` or a category. `exclude` is the recently shown set ids |
-| `POST /api/answer` | `{set_id, item, chosen, unsure, mock_id?}` → `{correct, answer, answer_id}` |
+| `POST /api/answer` | `{set_id, item, chosen, unsure, mock_id?, cram_id?}` → `{correct, answer, answer_id}` |
 | `POST /api/undo` | `{answer_id}`: deletes the latest answer, only if under 10 minutes old |
 | `POST /api/flag` | `{set_id, note}`: "Report a problem", sets status `flagged` |
 | `POST /api/review/drop` | `{set_id}`: "Don't review again" (`no_review = 1`) |
+| `POST /api/review/drop_all` | Settings > "Clear all reviews": `no_review = 1` on every set of the current level in the review cycle; returns `{n}` |
 | `GET /api/stats` | Everything the header and the Profile/Settings pages show |
 | `POST /api/level` | `{level}`: switch level. Cancels pending `auto` jobs of the old level |
 | `POST /api/generate` | `{category or "mix", count, focus, level?}`: queues `request` jobs |
@@ -230,6 +242,13 @@ A `ThreadingHTTPServer` with one `Handler` class:
 | `POST /api/mock/finish`, `/api/mock/abandon` | End it. `abandon` with `{discard: true}` deletes it and its answers |
 | `POST /api/mock/delete` | `{id}`: delete a finished mock |
 | `GET /api/mock/result?id=` | Scores per section and slot, plus the mistakes to review |
+| `GET /api/cram` | The running cram (with the next unanswered question in `next`), or the start page data: history and `suggestions` (from recent mistakes) |
+| `POST /api/cram/start` | `{topic, size}`. One cram at a time, and not during a mock (nor a mock during a cram) |
+| `POST /api/cram/again` | `{id}`: a new cram with the same topic and size |
+| `POST /api/cram/retry` | Plan a `failed` cram again |
+| `POST /api/cram/finish`, `/api/cram/discard` | End the running cram (keeps answers) or delete it with its answers. Pending cram jobs are cancelled |
+| `POST /api/cram/delete` | `{id}`: delete a finished cram and its answers |
+| `GET /api/cram/result?id=` | Score, score per type, and the answered questions to review |
 | `POST /api/ask` | `{set_id, item, chosen, question}` → `{id}`. At most 3 pending at a time (429 otherwise) |
 | `GET /api/ask?id=` | Poll one ask: `{status, answer, error}` |
 | `GET /api/asks?set_id=&item=` | Earlier asks about that question (chat history) |
@@ -243,7 +262,8 @@ A `ThreadingHTTPServer` with one `Handler` class:
   - **`mix`:** picks a category at random, weighted by `MIX_WEIGHTS` × the recent error rate in that
     category.
   - **Within the category:** `request` sets come first, then the oldest.
-- Sets reserved by a running mock are never shown here.
+- Sets reserved by a running mock are never shown here. Cram sets (status `cram`) only appear here as
+  reviews, never as new questions.
 
 ### Mock exams
 
@@ -252,7 +272,26 @@ A `ThreadingHTTPServer` with one `Handler` class:
 3. For what's missing, `start_mock` queues `mock` jobs whose `focus` names the exact subtype.
 4. `assemble` runs again every time the page loads the mock, so slots fill up as Claude writes.
 5. `end_mock` puts unused sets back to `ready` and turns leftover `mock` jobs into normal `auto` ones.
-6. Scores (`mock_scores`) use the sections and pass marks in `levels.SCORING`.
+6. Scores (`mock_scores`) use the sections and pass marks in `levels.SCORING`. The page turns them into an
+   estimated real-exam score and 合格/不合格 (`examEstimate`).
+7. `item_numbers` numbers every question in exam order (Q1, Q2…). Unwritten sets keep their places, so the
+   numbers shown during the mock and on the results page match.
+
+### Cram sessions
+
+1. `POST /api/cram/start` inserts a `crams` row with status `planning`.
+2. The worker's `plan_cram` (next pass) makes one Claude call (`cram_plan_prompt`, schema
+   `CRAM_PLAN_SCHEMA`): which of the level's question types can test the topic in their authentic format,
+   how many sets each, and an `angle` (what to practise). It keeps at most `CRAM_TYPES_MAX` types and about
+   `size` questions, saves the plan and queues one `cram` job per category whose `focus` lists the subtypes
+   and angles. If nothing fits, the cram becomes `failed`.
+3. `run_job` writes the sets with `cram_id` and status `cram` (listening: `needs_audio` first, then
+   `cram`). For cram jobs, `build_prompt` leaves out the recent-mistakes block, and the "targets already
+   used" list only covers this cram.
+4. `cram_view` hands the page the first unanswered question (sets in the order written). The page shows
+   it with the normal question card, so answers and explanations appear right away.
+5. Cram sets never count as stock for top-ups (`top_up_plan`) or as unseen questions, but wrong answers
+   enter the review cycle (`review_state` includes status `cram`).
 
 ---
 
@@ -270,9 +309,12 @@ A `ThreadingHTTPServer` with one `Handler` class:
      to `meta.auto_paused`.
    - During an active mock it doesn't queue top-ups either.
 3. Runs **one** job (`run_job`):
-   - Order: `request` and `mock` jobs first, then the current level, then the oldest.
-   - While paused or during a mock, only `request` and `mock` jobs run.
-4. Records pending listening audio, and stops VOICEVOX if it has been idle 10 minutes.
+   - Before that, a cram waiting to be planned is planned (`plan_cram`, see section 4).
+   - Order: `request`, `mock` and `cram` jobs first, then the current level, then the oldest.
+   - While paused or during a mock, only those run.
+   - A `cram` job stops if its cram was finished or discarded.
+4. Records pending listening audio. With no job to run, re-records a few listening sets recorded at another
+   speed (`rerecord_audio`). Stops VOICEVOX if it has been idle 10 minutes.
 
 `run_job` asks Claude for at most `BATCH[category]` sets per call (6 vocab, 1 text-grammar passage, …)
 until the job's count is reached:
@@ -360,9 +402,20 @@ No JSON schema is used: the plain-text `result` is stored as the answer. The pag
      - Woman: one random voice from `FEMALE`.
    - Furigana markup is stripped (`plain`).
    - When the options are only heard (`audio_options`), they're read out at the end ("いち … に …").
-3. Each segment is synthesised (`/audio_query` then `/synthesis`), and the WAVs are joined with silence.
+3. Each segment gets an `/audio_query`. The whole set is then slowed or sped up by one factor
+   (`speedScale`) so the speakers talk at `LEVEL_RATE[level]` mora per second (the measured averages of
+   the official JLPT audio + 5%; N3 = 6.45). Measured over the speakers' lines, pauses inside a line
+   included (`speech_rate`), so natural differences between lines and voices stay. Then `/synthesis`, and
+   the WAVs are joined with silence.
 4. ffmpeg encodes the result to a 64 kbps mono mp3.
 5. If any step fails, the set is marked `audio_failed` and the error goes into `flag_note`.
+6. For spoken options, `make_audio` also saves `option_times` (`[[start, end], …]` in seconds) on the item.
+   The page uses them for the ▶ next to each answer in the transcript (`optPlay`), which plays just that
+   answer.
+7. `data.audio_rate` records the speed used. `rerecord_audio` re-records sets whose rate doesn't match
+   `LEVEL_RATE` (or that lack `option_times`), a few per idle pass, as `set<ID>-r<rate×100>.mp3`: a new
+   name because browsers cache audio for a year. The old file stays in `data/audio` until removed by
+   hand. So changing `LEVEL_RATE` re-records every set of that level by itself.
 
 ---
 
@@ -419,8 +472,10 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
 ### State
 
 - **`st`**: the main state object.
-  - `tab`: `study`, `profile` or `settings`.
-  - `mode`: `mix`, `review`, `mock` or a category.
+  - `tab`: `study`, `mock`, `cram`, `profile` or `settings` (`QUESTION_TABS` = the first three).
+  - `mode`: `mix`, `review` or a category (Study page chips).
+  - `cards`: the question card state (`set`, `item`, `answered`…) of the page you left, so Study and
+    Cram each keep their own question (`goTo` swaps them).
   - `set`, `item`: the set on screen and which of its items.
   - `answered`, `unsure`, `chosen`: the current answer.
   - `recent`: set ids not to repeat right away.
@@ -428,7 +483,7 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
   - `speed`: audio playback speed.
   - `gen`: the "Generate more" form.
   - `ask`: the Ask Claude chat for the current question.
-- **`mk`**: the mock exam state.
+- **`mk`**: the mock exam state. **`cr`**: the cram state (`data` = last `/api/cram`, `result`, start form).
 - **`localStorage`**: remembers `mode`, `speed` and `furi` (the furigana mode).
 
 ### Helpers
@@ -446,13 +501,17 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
 | `loadNext` → `render` | Fetches `/api/next` and draws the question card. With nothing to show, it retries every 8 s |
 | `answer(i)` | Posts the answer, colours the options, shows the explanation, transcript, Ask Claude, Undo, Report, Next |
 | `next`, `undo`, `flag` | Next question, take the answer back, report a problem |
-| `toggleAsk`, `sendAsk`, `pollAsk`, `loadAskHistory`, `renderAskLog`, `fmtAnswer` | The Ask Claude panel |
+| `askButton`, `bindAsk`, `toggleAsk`, `sendAsk`, `pollAsk`, `loadAskHistory`, `renderAskLog`, `fmtAnswer` | The Ask Claude panel. `askButton(set_id, item, chosen)` makes a button + panel for any question (study card, mock results); one panel is open at a time and the chat lives in `st.ask` |
+| `mtState`, `mtTick`, `mtHtml`, `mtBind`, `mtPaused` | Mock timer: total time and time on the current question, stored per mock in `localStorage.mockTimer` (browser only, not the database). Ticks once a second while the mock question screen is open; gaps over 5 minutes between ticks (closed tab, phone asleep) are not counted. While paused, options/Next/player/keys are blocked (`.paused` on the card). Hiding (`localStorage.mockTimerHidden`) also unpauses |
+| `blanks`, `passageHtml`, `questionHtml` | 文章の文法 blanks （1）…（5） drawn as boxes; the one the current question asks about is filled |
 | `dropBtn`, `bindDrop` | "Don't review again" (review cards only) |
 | `loadMock`, `renderMock`, `mockSelect`, `mockConfirm`, `finishMock`, `stopMock`, `renderMockResult` | Mock exams. No feedback until the end |
+| `loadCram`, `renderCram`, `cramHead`, `finishCram`, `discardCram`, `cramAgain`, `openCramResult`, `renderCramResult` | Cram page. A question is drawn by `render()` with `cramHead()` on top; the other screens (start, planning, waiting, stop, results) by `renderCram` |
+| `reviewList`, `bindReviewList`, `reviewHtml` | Results review with the "Mistakes & unsure / All" switch (mock and cram) |
 | `refreshStats` → `renderModes`, `renderUsage` | Header: level badge, mode chips with counts, usage bars |
 | `renderStats` | Draws the Profile or Settings page depending on `st.tab` |
 | `bindProfile`, `bindGenerate`, `settingsCard`, `bindSettings` | Forms on those pages |
-| `goTo(tab)`, `toggleNavMenu` | The ☰ menu (`PAGES` lists the pages) |
+| `goTo(tab)`, `toggleNavMenu` | The ☰ menu (`PAGES` lists the pages; one-element entries are section labels or separators). The JStudy logo (`#homeBtn`) goes to Study |
 | `toggleLevelMenu`, `setLevel`, `renderWelcome` | Level picker. The welcome screen appears before the first level is chosen |
 | `applyFuri`, `toggleFuriMenu` | Furigana: off, tap to reveal, or always on. Done with a class on `<body>` |
 

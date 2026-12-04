@@ -20,12 +20,17 @@ couch over your home network.
   what you got wrong, in new sentences. "Generate more" lets you ask for extra questions with a
   focus of your own ("onomatopoeia for feelings", "only 即時応答", "〜ばかり vs 〜だけ").
 - **Listening with real audio.** Dialogues are voiced by VOICEVOX with a narrator and different
-  male/female voices; playback speed 0.8×–1.15×; full transcript after answering.
+  male/female voices, recorded at each level's exam speed (measured averages of the official audio,
+  5% faster); playback speed slider 0.8×–1.2×; full transcript after answering.
 - **Review of mistakes.** Wrong or 🤔 "not sure" answers come back after 10 minutes, 1 day and
   3 days (1 to 5 steps of your choice in Settings). In a reading text or listening set, only the
   questions you missed come back; *Don't review again* drops a question from your reviews.
 - **Mock exams.** Half or full mock in the real structure of your level, no feedback until the
   end, then a score per scored section with the official pass marks and a review of every mistake.
+  Optional timer (total and per question) with pause.
+- **Cram.** Type a weak point ("敬語", "〜わけ・〜はず") and get 10–30 exam-style questions on it: Claude
+  picks the question types where the topic fits. Answers are shown after each question; cram
+  questions stay out of normal study, mistakes go to your reviews.
 - **Explanations in English** for every question, with readings, why the distractors are wrong
   and mnemonics for look-alike words.
 - **Ask Claude** after answering: type a follow-up question ("why not option 2?", "can I also
@@ -116,10 +121,12 @@ mistakes, especially in explanations.
   section. Tap 🤔 *not sure* before answering when you are guessing: unsure answers are reviewed
   like wrong ones. Keyboard: `1`–`4` answer, `Enter` next, `u` undo, `p` play audio.
 - **Review:** only the questions due for review.
-- **📝 Mock exam:** a half or full exam for your level. *Stop mock* lets you discard it (as if you never
-  started) or keep your answers; a finished mock can be deleted from its results page.
+- **📝 Mock exam** (☰ menu): a half or full exam for your level. *Stop mock* lets you discard it (as if you
+  never started) or keep your answers; a finished mock can be deleted from its results page.
+- **📚 Cram** (☰ menu): a topic and 10, 20 or 30 questions. Suggestions come from your recent mistakes;
+  *Cram again* makes new questions on the same topic.
 - **Level badge** (next to the title): switch between N5 and N1.
-- **☰ menu** (top right) switches between *Study*, *Profile* (today's numbers, accuracy per
+- **☰ menu** (top right) switches between *Study* (also: tap the JStudy logo), *Mock exam*, *Cram*, *Profile* (today's numbers, accuracy per
   section, recent mistakes, *About you*) and *Settings* (Claude usage, *Generate more*, the
   generation queue, *Preferences*).
 

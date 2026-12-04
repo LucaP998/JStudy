@@ -54,7 +54,7 @@ def review_state(conn, level):
     attempts = {}
     for r in conn.execute("""SELECT a.set_id, a.item, a.correct, a.unsure, a.answered_at
                              FROM answers a JOIN sets s ON s.id = a.set_id
-                             WHERE s.level = ? AND s.status = 'ready' AND NOT COALESCE(s.no_review, 0)
+                             WHERE s.level = ? AND s.status IN ('ready', 'cram') AND NOT COALESCE(s.no_review, 0)
                              ORDER BY a.id""", (level,)):
         attempts.setdefault((r["set_id"], r["item"]), []).append(
             ((not r["correct"]) or bool(r["unsure"]), r["answered_at"]))
@@ -109,7 +109,7 @@ def pick_next(conn, level, mode, exclude):
     marks = ",".join("?" * len(cats))
     no_mock = "AND origin != 'mock'" if active_mock(conn) else ""
     ready = {r["id"]: r for r in conn.execute(
-        f"SELECT * FROM sets WHERE status = 'ready' AND level = ? AND category IN ({marks}) {no_mock}",
+        f"SELECT * FROM sets WHERE status IN ('ready', 'cram') AND level = ? AND category IN ({marks}) {no_mock}",
         (level, *cats))}
     state = review_state(conn, level)
     due = sorted((last, sid) for sid, (is_due, last, _) in state.items()
@@ -122,7 +122,8 @@ def pick_next(conn, level, mode, exclude):
                       f"No reviews due right now ({len(pending)} waiting for their next review).")
 
     answered = {r[0] for r in conn.execute("SELECT DISTINCT set_id FROM answers")}
-    unseen = [r for sid, r in ready.items() if sid not in answered and sid not in exclude]
+    # cram sets come back as reviews, but never as new questions
+    unseen = [r for sid, r in ready.items() if sid not in answered and sid not in exclude and r["status"] == "ready"]
     if due and (not unseen or random.random() < REVIEW_SHARE):
         return review_payload(ready[due[0][1]], state), None
     if not unseen:
@@ -214,6 +215,19 @@ def load_sets(conn, mock):
     return {r["id"]: set_payload(r, "mock") for r in rows}
 
 
+def item_numbers(plan, sets):
+    """{(set_id, item): question number} in exam order, 1-based. Sets not written yet keep
+    their places (slot items per set), so numbers don't move while a mock fills up."""
+    nums, n = {}, 0
+    for slot in plan:
+        for sid in slot["set_ids"]:
+            for i in range(len(sets[sid]["items"]) if sid in sets else slot.get("items", 1)):
+                n += 1
+                nums[(sid, i)] = n
+        n += max(0, slot["count"] - len(slot["set_ids"])) * slot.get("items", 1)
+    return nums
+
+
 def mock_scores(conn, mock, sets):
     """Per section and per slot: correct / total items (unanswered items count as wrong)."""
     got = {(r["set_id"], r["item"]): r for r in conn.execute(
@@ -267,7 +281,8 @@ def mock_view(conn, level):
             "slots": [{"subtype": s["subtype"], "category": s["category"], "count": s["count"],
                        "filled": len(s["set_ids"])} for s in plan],
             "sets": [sets[i] for s in plan for i in s["set_ids"]],
-            "answered": answered, "pending": pending}
+            "answered": answered, "pending": pending,
+            "numbers": {f"{sid}:{i}": n for (sid, i), n in item_numbers(plan, sets).items()}}
 
 
 def mock_result(conn, mock_id):
@@ -276,19 +291,152 @@ def mock_result(conn, mock_id):
         return None
     sets = load_sets(conn, mock)
     sections, slots, got = mock_scores(conn, mock, sets)
+    plan = json.loads(mock["plan"])
+    nums = item_numbers(plan, sets)
     review = []
-    for s in json.loads(mock["plan"]):
+    for s in plan:
         for sid in s["set_ids"]:
             st = sets[sid]
             marks = [{"chosen": got[(sid, i)]["chosen"] if (sid, i) in got else None,
                       "correct": bool(got.get((sid, i)) and got[(sid, i)]["correct"]),
                       "unsure": bool(got.get((sid, i)) and got[(sid, i)]["unsure"])}
                      for i in range(len(st["items"]))]
-            if any(not m["correct"] or m["unsure"] for m in marks):
-                review.append({**st, "marks": marks})
+            review.append({**st, "marks": marks, "numbers": [nums[(sid, i)] for i in range(len(st["items"]))],
+                           "missed": any(not m["correct"] or m["unsure"] for m in marks)})
     return {"id": mock["id"], "level": mock["level"], "size": mock["size"], "created_at": mock["created_at"],
             "finished_at": mock["finished_at"], "scoring": scoring_info(mock["level"]),
             "sections": sections, "slots": slots, "review": review}
+
+
+# ------------------------------------------------------------------ cram sessions
+
+CRAM_SIZES = (10, 20, 30)
+TOPIC_MAX = 80
+
+
+def active_cram(conn):
+    return conn.execute("SELECT * FROM crams WHERE status IN ('planning', 'active', 'failed') "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def cram_sets(conn, cram_id):
+    """The cram's usable sets in the order they were written."""
+    return [set_payload(r, "cram") for r in conn.execute(
+        "SELECT * FROM sets WHERE cram_id = ? AND status = 'cram' ORDER BY id", (cram_id,))]
+
+
+def cram_answers(conn, cram_id):
+    """{(set_id, item): first answer row given in the cram} (later review answers don't change it)."""
+    got = {}
+    for r in conn.execute("SELECT * FROM answers WHERE cram_id = ? ORDER BY id", (cram_id,)):
+        got.setdefault((r["set_id"], r["item"]), r)
+    return got
+
+
+def cram_pending(conn, cram_id):
+    """(sets still to be written or recorded, their questions)."""
+    sets = items = 0
+    per = {}
+    cram = conn.execute("SELECT plan FROM crams WHERE id = ?", (cram_id,)).fetchone()
+    for x in json.loads(cram["plan"] or "[]"):
+        per[x["category"]] = max(per.get(x["category"], 1), x["items"])
+    for r in conn.execute("SELECT category, count - made n FROM jobs WHERE cram_id = ? "
+                          "AND status IN ('pending', 'running')", (cram_id,)):
+        sets += r["n"]
+        items += r["n"] * per.get(r["category"], 1)
+    n = conn.execute("SELECT COUNT(*) FROM sets WHERE cram_id = ? AND status = 'needs_audio'", (cram_id,)).fetchone()[0]
+    return sets + n, items + n
+
+
+def cram_score(conn, cram):
+    sets = cram_sets(conn, cram["id"])
+    got = cram_answers(conn, cram["id"])
+    answered = [a for a in got.values()]
+    return sets, got, {"correct": sum(1 for a in answered if a["correct"]), "answered": len(answered),
+                       "total": sum(len(s["items"]) for s in sets)}
+
+
+def cram_suggestions(conn, level):
+    """Topics worth cramming, from recent mistakes: words/points missed more than once and weak question types."""
+    out = []
+    for r in conn.execute("""SELECT s.target t, COUNT(*) n FROM (SELECT * FROM answers ORDER BY id DESC LIMIT 400) a
+                             JOIN sets s ON s.id = a.set_id
+                             WHERE s.level = ? AND (NOT a.correct OR a.unsure) AND s.target IS NOT NULL
+                             AND s.category IN ('vocab', 'grammar', 'order') AND length(s.target) <= 20
+                             GROUP BY s.target HAVING n >= 2 ORDER BY n DESC, MAX(a.id) DESC LIMIT 4""", (level,)):
+        out.append({"topic": r["t"], "why": f"missed {r['n']}×"})
+    for r in conn.execute("""SELECT s.subtype t, COUNT(*) n, AVG(a.correct AND NOT a.unsure) ok
+                             FROM (SELECT * FROM answers ORDER BY id DESC LIMIT 400) a JOIN sets s ON s.id = a.set_id
+                             WHERE s.level = ? GROUP BY s.subtype HAVING n >= 8 ORDER BY ok LIMIT 2""", (level,)):
+        if r["ok"] < 0.75:
+            out.append({"topic": r["t"], "why": f"{round(100 * r['ok'])}% right"})
+    return out
+
+
+def cram_view(conn, level):
+    history = []
+    for c in conn.execute("SELECT * FROM crams WHERE status = 'done' AND level = ? ORDER BY id DESC LIMIT 20", (level,)).fetchall():
+        sc = cram_score(conn, c)[2]
+        history.append({"id": c["id"], "topic": c["topic"], "title": c["title"], "size": c["size"],
+                        "finished_at": c["finished_at"], **sc})
+    info = {"level": level, "sizes": CRAM_SIZES, "history": history, "suggestions": cram_suggestions(conn, level)}
+    cram = active_cram(conn)
+    if not cram:
+        return {"cram": None, **info}
+    sets, got, sc = cram_score(conn, cram)
+    pend_sets, pend_items = cram_pending(conn, cram["id"])
+    nxt = None
+    for s in sets:
+        todo = [i for i in range(len(s["items"])) if (s["id"], i) not in got]
+        if todo:
+            nxt = {"set": s, "item": todo[0]}
+            break
+    return {**info, "cram": {"id": cram["id"], "topic": cram["topic"], "title": cram["title"], "size": cram["size"],
+                             "status": cram["status"], "error": cram["error"], "plan": json.loads(cram["plan"] or "[]"),
+                             "answered": sc["answered"], "correct": sc["correct"], "total": sc["total"] + pend_items,
+                             "pending": pend_sets},
+            "next": nxt}
+
+
+def cram_result(conn, cram_id):
+    cram = conn.execute("SELECT * FROM crams WHERE id = ?", (cram_id,)).fetchone()
+    if not cram:
+        return None
+    sets, got, sc = cram_score(conn, cram)
+    review, types, n = [], {}, 0
+    for st in sets:
+        if not any((st["id"], i) in got for i in range(len(st["items"]))):
+            continue                     # not reached (cram finished early): not a mistake
+        marks, nums = [], []
+        for i in range(len(st["items"])):
+            a = got.get((st["id"], i))
+            marks.append({"chosen": a["chosen"] if a else None, "correct": bool(a and a["correct"]),
+                          "unsure": bool(a and a["unsure"])})
+            n += 1
+            nums.append(n)
+            t = types.setdefault(st["subtype"], {"subtype": st["subtype"], "category": st["category"], "correct": 0, "total": 0})
+            if a:
+                t["total"] += 1
+                t["correct"] += bool(a["correct"])
+        review.append({**st, "marks": marks, "numbers": nums,
+                       "missed": any((not m["correct"] or m["unsure"]) and m["chosen"] is not None for m in marks)})
+    return {"id": cram["id"], "level": cram["level"], "topic": cram["topic"], "title": cram["title"],
+            "size": cram["size"], "status": cram["status"], "created_at": cram["created_at"],
+            "finished_at": cram["finished_at"], **sc, "types": list(types.values()), "review": review}
+
+
+def end_cram(conn, cram, discard=False):
+    """Finish a cram (keeps its answers) or discard it (as if it never happened). Questions still being
+    written for it are cancelled: cram questions are never used outside their cram."""
+    conn.execute("""UPDATE jobs SET status = 'cancelled', finished_at = datetime('now', 'localtime')
+                    WHERE cram_id = ? AND status = 'pending'""", (cram["id"],))
+    if discard:
+        conn.execute("DELETE FROM answers WHERE cram_id = ?", (cram["id"],))
+        conn.execute("UPDATE sets SET status = 'retired' WHERE cram_id = ? AND status IN ('cram', 'needs_audio')",
+                     (cram["id"],))
+        conn.execute("DELETE FROM crams WHERE id = ?", (cram["id"],))
+    else:
+        conn.execute("UPDATE crams SET status = 'done', finished_at = ? WHERE id = ?", (now(), cram["id"]))
 
 
 def stats(conn, level):
@@ -310,11 +458,11 @@ def stats(conn, level):
             cats[r["c"]]["unseen"] = r["n"]
     for r in conn.execute(
             """SELECT category c, SUM(count - made) n FROM jobs WHERE status IN ('pending', 'running')
-               AND level = ? GROUP BY category""", (level,)):
+               AND level = ? AND origin != 'cram' GROUP BY category""", (level,)):
         if r["c"] in cats:
             cats[r["c"]]["generating"] = r["n"]
     for r in conn.execute("SELECT category c, COUNT(*) n FROM sets WHERE status = 'needs_audio' AND level = ? "
-                          "GROUP BY category", (level,)):
+                          "AND origin != 'cram' GROUP BY category", (level,)):
         if r["c"] in cats:
             cats[r["c"]]["generating"] += r["n"]
     today = datetime.now().strftime("%Y-%m-%d")
@@ -401,6 +549,17 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 r = mock_result(conn, int(q.get("id", 0)))
             self.send_json(r or {"error": "not found"}, 200 if r else 404)
+        elif url.path == "/api/cram":
+            with db() as conn:
+                level = store.current_level(conn)
+                if not level:
+                    return self.send_json({"cram": None, "need_level": True})
+                touch(conn)
+                self.send_json(cram_view(conn, level))
+        elif url.path == "/api/cram/result":
+            with db() as conn:
+                r = cram_result(conn, int(q.get("id", 0) or 0))
+            self.send_json(r or {"error": "not found"}, 200 if r else 404)
         elif url.path == "/api/profile":
             with db() as conn:
                 r = conn.execute("SELECT value FROM meta WHERE key = 'learner_profile'").fetchone()
@@ -434,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "bad json"}, 400)
         with db() as conn:
             level = store.current_level(conn)
-            if path in ("/api/mock/start", "/api/generate") and not level:
+            if path in ("/api/mock/start", "/api/generate", "/api/cram/start") and not level:
                 return self.send_json({"error": "Choose your JLPT level first."}, 409)
             if path == "/api/answer":
                 row = conn.execute("SELECT data FROM sets WHERE id = ?", (body.get("set_id"),)).fetchone()
@@ -446,9 +605,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "bad item"}, 400)
                 chosen = body.get("chosen")
                 correct = int(chosen == items[i]["answer"])
-                cur = conn.execute("INSERT INTO answers (set_id, item, chosen, correct, unsure, mock_id) "
-                                   "VALUES (?,?,?,?,?,?)", (body["set_id"], i, chosen, correct,
-                                                            int(bool(body.get("unsure"))), body.get("mock_id")))
+                cur = conn.execute("INSERT INTO answers (set_id, item, chosen, correct, unsure, mock_id, cram_id) "
+                                   "VALUES (?,?,?,?,?,?,?)", (body["set_id"], i, chosen, correct,
+                                                              int(bool(body.get("unsure"))), body.get("mock_id"),
+                                                              body.get("cram_id")))
                 touch(conn)
                 self.send_json({"correct": bool(correct), "answer": items[i]["answer"], "answer_id": cur.lastrowid})
             elif path == "/api/undo":
@@ -463,6 +623,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "bad level"}, 400)
                 if active_mock(conn):
                     return self.send_json({"error": "Finish or abandon the running mock exam first."}, 409)
+                if active_cram(conn):
+                    return self.send_json({"error": "Finish or discard the running cram first."}, 409)
                 conn.execute("INSERT OR REPLACE INTO meta VALUES ('level', ?)", (new,))
                 # Automatic top-ups for the previous level are no longer wanted (requests still run).
                 conn.execute("""UPDATE jobs SET status = 'cancelled', finished_at = datetime('now', 'localtime')
@@ -472,6 +634,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/mock/start":
                 if active_mock(conn):
                     return self.send_json({"error": "a mock is already running"}, 409)
+                if active_cram(conn):
+                    return self.send_json({"error": "Finish or discard your cram first (Cram page)."}, 409)
                 if body.get("size") not in ("half", "full"):
                     return self.send_json({"error": "bad size"}, 400)
                 start_mock(conn, level, body["size"])
@@ -492,6 +656,40 @@ class Handler(BaseHTTPRequestHandler):
                 if not mock:
                     return self.send_json({"error": "no such finished mock"}, 404)
                 discard_mock(conn, mock)
+                self.send_json({"ok": True})
+            elif path in ("/api/cram/start", "/api/cram/again"):
+                if active_cram(conn):
+                    return self.send_json({"error": "A cram is already running."}, 409)
+                if active_mock(conn):
+                    return self.send_json({"error": "Finish or stop the mock exam first."}, 409)
+                if path.endswith("again"):
+                    old = conn.execute("SELECT * FROM crams WHERE id = ?", (body.get("id"),)).fetchone()
+                    if not old:
+                        return self.send_json({"error": "no such cram"}, 404)
+                    topic, size = old["topic"], old["size"]
+                else:
+                    topic, size = " ".join(str(body.get("topic", "")).split()), body.get("size")
+                if not topic or len(topic) > TOPIC_MAX:
+                    return self.send_json({"error": f"Type a topic (up to {TOPIC_MAX} characters)."}, 400)
+                if size not in CRAM_SIZES:
+                    return self.send_json({"error": "bad size"}, 400)
+                conn.execute("INSERT INTO crams (level, topic, size) VALUES (?, ?, ?)", (level, topic, size))
+                touch(conn)
+                self.send_json({"ok": True})
+            elif path == "/api/cram/retry":
+                n = conn.execute("UPDATE crams SET status = 'planning', error = NULL WHERE status = 'failed'").rowcount
+                self.send_json({"ok": bool(n)})
+            elif path in ("/api/cram/finish", "/api/cram/discard"):
+                cram = active_cram(conn)
+                if not cram:
+                    return self.send_json({"error": "no running cram"}, 404)
+                end_cram(conn, cram, discard=path.endswith("discard"))
+                self.send_json({"ok": True, "id": cram["id"]})
+            elif path == "/api/cram/delete":
+                cram = conn.execute("SELECT * FROM crams WHERE id = ? AND status = 'done'", (body.get("id"),)).fetchone()
+                if not cram:
+                    return self.send_json({"error": "no such finished cram"}, 404)
+                end_cram(conn, cram, discard=True)
                 self.send_json({"ok": True})
             elif path == "/api/profile":
                 text = str(body.get("text", "")).strip()
@@ -525,6 +723,12 @@ class Handler(BaseHTTPRequestHandler):
                 # "Don't review again": the set leaves the review cycle for good (its answers stay in the stats).
                 n = conn.execute("UPDATE sets SET no_review = 1 WHERE id = ?", (body.get("set_id"),)).rowcount
                 self.send_json({"ok": bool(n)})
+            elif path == "/api/review/drop_all":
+                # Settings > "Clear all reviews": every set of the current level that is in the review
+                # cycle leaves it for good, like "Don't review again" on each (answers stay in the stats).
+                ids = list(review_state(conn, store.current_level(conn)))
+                conn.executemany("UPDATE sets SET no_review = 1 WHERE id = ?", [(i,) for i in ids])
+                self.send_json({"ok": True, "n": len(ids)})
             elif path == "/api/flag":
                 conn.execute("UPDATE sets SET status = 'flagged', flag_note = ? WHERE id = ?",
                              (str(body.get("note", ""))[:500], body.get("set_id")))
