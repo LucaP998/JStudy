@@ -597,7 +597,7 @@ document.addEventListener("click", e => {
   a.play();
 });
 
-function transcript(s, it, key) {
+function transcript(s, it, key, title = true) {
   const SP = {N: "📢", M: "男", F: "女"};
   const line = (sp, html, cls = "") => `<div class="${cls}"><span class="sp">${sp}</span>${html}</div>`;
   let html = s.script.map(l => line(SP[l.speaker] || "", jp(l.text))).join("");
@@ -607,7 +607,7 @@ function transcript(s, it, key) {
     html += '<div class="gap"></div>' + it.options.map((o, i) =>
       line(who, `${optPlay(it, i)}<b>${i + 1}.</b> ${jp(o)}${i === key ? " ✓" : ""}`, i === key ? "key" : "")).join("");
   }
-  return `<div class="script"><div class="muted" style="margin-bottom:4px">Transcript</div>${html}</div>`;
+  return `<div class="script">${title ? '<div class="muted" style="margin-bottom:4px">Transcript</div>' : ""}${html}</div>`;
 }
 
 // ---- Ask Claude about the question just answered. The worker answers (with the question, passage
@@ -654,10 +654,25 @@ function toggleAsk(btn) {
   renderAskLog();
   const form = $("#askForm"), ta = form.elements.namedItem("message");
   ta.focus({preventScroll: true});                     // inside the tap, so phones open the keyboard
-  setTimeout(() => ta.scrollIntoView({block: "center", behavior: "smooth"}), 300);
+  keepVisible(ta);
   ta.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } };
   form.onsubmit = e => { e.preventDefault(); sendAsk(ta); };
   if (!st.ask.loaded) loadAskHistory(key);
+}
+// Once the phone keyboard is up, scroll just enough to show the box above it. (A smooth
+// scrollIntoView while the keyboard opened made some phones jump to the bottom of the page.)
+function keepVisible(el) {
+  const vv = window.visualViewport;
+  let done = false;
+  const fix = () => {
+    if (done || !el.isConnected) return;
+    done = true;
+    const r = el.getBoundingClientRect(), top = vv ? vv.offsetTop : 0, h = vv ? vv.height : window.innerHeight;
+    if (r.bottom > top + h - 12) window.scrollBy(0, Math.min(r.bottom - (top + h) + 12, r.top - top - 12));
+    else if (r.top < top + 12) window.scrollBy(0, r.top - top - 12);
+  };
+  vv?.addEventListener("resize", () => setTimeout(fix, 50), {once: true});
+  setTimeout(fix, 600);
 }
 async function loadAskHistory(key) {
   const [sid, item] = key.split(":");
@@ -1178,12 +1193,12 @@ function reviewHtml(s, all = false) {
       <div class="opts">${it.options.map((o, k) => `<div class="opt ${k === it.answer ? "right" : k === mark.chosen ? "wrong" : ""}">
         <span class="num">${k + 1}</span><span>${jp(o)}</span></div>`).join("")}</div>
       <div class="result ${mark.correct ? "ok" : "bad"}"><b>${mark.chosen === null ? "Not answered" : mark.correct ? (mark.unsure ? "Correct, but unsure" : "Correct") : "Wrong"}</b>${jp(it.explanation)}</div>
-      ${s.script ? transcript(s, it, it.answer) : ""}
       ${askButton(s.id, i, mark.chosen)}`;
   }).join("");
   return `<div class="mistake"><div class="meta"><span class="tag">${CATS[s.category]}</span><span class="tag">${esc(s.subtype || "")}</span></div>
     ${s.audio ? `<audio controls preload="none" src="/audio/${esc(s.audio)}" style="width:100%;margin-bottom:8px"></audio>` : ""}
-    ${s.passage ? `<details><summary class="muted">Passage</summary><div class="passage">${passageHtml(s)}</div></details>` : ""}${parts}</div>`;
+    ${s.passage ? `<details><summary class="muted">Passage</summary><div class="passage">${passageHtml(s)}</div></details>` : ""}
+    ${s.script ? `<details><summary class="muted">Transcript</summary>${transcript(s, s.items[0], s.items[0].answer, false)}</details>` : ""}${parts}</div>`;
 }
 
 document.addEventListener("keydown", e => {

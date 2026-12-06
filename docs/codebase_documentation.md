@@ -510,13 +510,13 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
 | `loadNext` → `render` | Fetches `/api/next` and draws the question card. With nothing to show, it retries every 8 s |
 | `answer(i)` | Posts the answer, colours the options, shows the explanation, transcript, Ask Claude, Undo, Report, Next |
 | `next`, `undo`, `flag` | Next question, take the answer back, report a problem |
-| `askButton`, `bindAsk`, `toggleAsk`, `sendAsk`, `pollAsk`, `loadAskHistory`, `renderAskLog`, `fmtAnswer` | The Ask Claude panel. `askButton(set_id, item, chosen)` makes a button + panel for any question (study card, mock results); one panel is open at a time and the chat lives in `st.ask` |
+| `askButton`, `bindAsk`, `toggleAsk`, `sendAsk`, `pollAsk`, `loadAskHistory`, `renderAskLog`, `fmtAnswer` | The Ask Claude panel. `askButton(set_id, item, chosen)` makes a button + panel for any question (study card, mock results); one panel is open at a time and the chat lives in `st.ask`. `keepVisible` scrolls the text box just above the phone keyboard (a smooth `scrollIntoView` made phones jump to the page bottom) |
 | `mtState`, `mtTick`, `mtHtml`, `mtBind`, `mtPaused` | Mock timer: total time and time on the current question, stored per mock in `localStorage.mockTimer` (browser only, not the database). Ticks once a second while the mock question screen is open; gaps over 5 minutes between ticks (closed tab, phone asleep) are not counted. While paused, options/Next/player/keys are blocked (`.paused` on the card). Hiding (`localStorage.mockTimerHidden`) also unpauses |
 | `blanks`, `passageHtml`, `questionHtml` | 文章の文法 blanks （1）…（5） drawn as boxes; the one the current question asks about is filled |
 | `dropBtn`, `bindDrop` | "Don't review again" (review cards only) |
 | `loadMock`, `renderMock`, `mockSelect`, `mockConfirm`, `finishMock`, `stopMock`, `renderMockResult` | Mock exams. No feedback until the end |
 | `loadCram`, `renderCram`, `cramHead`, `finishCram`, `discardCram`, `cramAgain`, `openCramResult`, `renderCramResult` | Cram page. A question is drawn by `render()` with `cramHead()` on top; the other screens (start, planning, waiting, stop, results) by `renderCram` |
-| `reviewList`, `bindReviewList`, `reviewHtml` | Results review with the "Mistakes & unsure / All" switch (mock and cram) |
+| `reviewList`, `bindReviewList`, `reviewHtml` | Results review with the "Mistakes & unsure / All" switch (mock and cram). Passage and transcript sit above the question, collapsed in `<details>` |
 | `refreshStats` → `renderModes`, `renderUsage` | Header: level badge, mode chips with counts, usage bars |
 | `renderStats` | Draws the Profile or Settings page depending on `st.tab` |
 | `bindProfile`, `bindGenerate`, `settingsCard`, `bindSettings` | Forms on those pages |
