@@ -4,3 +4,4 @@ data/
 worker/learner.md
 worker/claude_cwd/
 __pycache__/
+compose.override.yaml

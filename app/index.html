@@ -1312,6 +1312,14 @@ function bindSettings() {
   };
 }
 
+// Settings → Anki: read-only status of the optional Anki integration (ANKI_COLLECTION, see README).
+async function showAnki() {
+  const r = await api("/api/anki/today"), el = $("#ankiStatus");
+  if (!el) return;
+  el.innerHTML = !r.configured ? "Not set up. JStudy can read your Anki reviews from an Anki collection file (for example a self-hosted Anki sync server's): see “Anki” in the README."
+    : r.error ? `⚠ ${esc(r.error)}`
+    : `✓ Connected · <b>${r.reviews_today}</b> review${r.reviews_today === 1 ? "" : "s"} today (${r.cards_today} card${r.cards_today === 1 ? "" : "s"}) · last sync ${esc(r.last_change.slice(5))}`;
+}
 async function renderStats() {
   await refreshStats();
   if (st.profile.text === null) st.profile.text = (await api("/api/profile")).text ?? "";
@@ -1324,7 +1332,7 @@ async function renderStats() {
   ${S && s.worker_warning ? `<div class="card" style="background:var(--warn-bg)"><b>⚠ Claude</b><p style="margin:4px 0 0">${esc(s.worker_warning)}</p></div>` : ""}
   ${P ? `<div class="card"><div class="kpis">
     <div class="kpi"><div class="v">${s.today.answered}</div><div class="l">answered today</div></div>
-    <div class="kpi"><div class="v">${tp === null ? "–" : tp + "%"}</div><div class="l">sure &amp; correct today</div></div>
+    <div class="kpi"><div class="v">${tp === null ? "–" : tp + "%"}</div><div class="l">correct today</div></div>
     <div class="kpi"><div class="v">${s.reviews_due}</div><div class="l">reviews due (${s.reviews_waiting} in cycle)</div></div>
   </div></div>` : ""}
   ${S ? `<div class="card"><h2>Claude usage</h2>${(() => {
@@ -1335,12 +1343,13 @@ async function renderStats() {
       <p class="muted">Whole subscription (this app + your other Claude sessions). Checked ${checked ? new Date(checked * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "–"};
       refreshed every 10 min while you study. Automatic questions pause above ${pauseText(s.settings)} (change it under Preferences below); your own requests still run.</p>`;
   })()}</div>` : ""}
+  ${S ? `<div class="card"><h2>Anki</h2><p class="muted" id="ankiStatus" style="margin:0">Checking…</p></div>` : ""}
   ${P ? `<div class="card"><h2>By section</h2><table>
     <tr><th>Section</th><th>Last 7 days</th><th>All time</th><th class="num">New</th></tr>
     ${Object.entries(CATS).map(([k, v]) => { const c = s.categories[k]; return `<tr><td>${v}</td>
       <td>${accBar(pct(c.week_correct, c.week_answered))}</td><td>${accBar(pct(c.correct, c.answered))}<span class="muted">${c.answered} answered</span></td>
       <td class="num">${c.unseen}${c.generating ? `<div class="muted">+${c.generating}</div>` : ""}</td></tr>`; }).join("")}
-  </table><p class="muted">"Correct" counts only answers not marked 🤔 unsure.</p></div>
+  </table><p class="muted">"Correct" includes answers marked 🤔 unsure; they still come back for review.</p></div>
   <div class="card"><h2>About you</h2>
     <p class="muted" style="margin-top:0">Claude reads this with every batch and adapts the questions to it: your background, strong and
       weak points, what to practise more. Your recent mistakes are added automatically, so keep this for things that last. Every
@@ -1385,7 +1394,7 @@ async function renderStats() {
   ${S ? `${settingsCard()}
   <p class="muted" style="text-align:center">Questions written by Claude. Voices: VOICEVOX:No.7, 青山龍星, 玄野武宏, 剣崎雌雄,
     冥鳴ひまり, もち子さん, 雨晴はう. Icon: Yuji Syuku font (SIL OFL).</p>` : ""}`;
-  if (S) { bindSettings(); bindGenerate(s); }
+  if (S) { bindSettings(); bindGenerate(s); showAnki(); }
   if (P) bindProfile();
 }
 

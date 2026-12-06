@@ -111,6 +111,27 @@ After a change, run `docker compose up -d` and `systemctl --user restart jstudy-
 | `JSTUDY_VOICEVOX_URL` | `http://127.0.0.1:50021` | VOICEVOX engine to use |
 | `JSTUDY_MANAGE_VOICEVOX` | `1` | `0` = use an engine you run yourself, don't start/stop it |
 
+### Anki (optional)
+
+JStudy can read your Anki reviews, read-only. Today it shows how many reviews you did in the current Anki day
+(☰ → *Settings* → *Anki*, and `GET /api/anki/today`, handy for a "did I study today?" reminder). Point it at an
+Anki collection file, for example the one a [self-hosted Anki sync server](https://docs.ankiweb.net/sync-server.html)
+keeps for your user (`<SYNC_BASE>/<user>/collection.anki2`). Create `compose.override.yaml` next to
+`compose.yaml` (git-ignored; Docker Compose merges it in automatically):
+
+```yaml
+services:
+  web:
+    environment:
+      - ANKI_COLLECTION=/anki/collection.anki2
+    volumes:
+      - /path/to/the/folder/with/collection.anki2:/anki:ro
+```
+
+Then run `docker compose up -d`. JStudy reads a fresh copy of the file each time (at most every 30 s) and never
+writes to it. Mount the whole folder, not just the file: recent changes may still be in `collection.anki2-wal`.
+Reviews only show up once they have been synced to that collection.
+
 **Model choice** (in Settings). Opus writes the most reliable questions (correct answer keys, natural Japanese,
 good distractors) and is recommended. Sonnet and Haiku use less of your usage limits but make more
 mistakes, especially in explanations.
@@ -173,6 +194,7 @@ worker/worker.py            question generation (Claude), top-up, audio (VOICEVO
 worker/prompt.md            rules Claude follows for every question
 scripts/setup.sh            installer
 compose.yaml                web app + VOICEVOX
+app/anki.py                 optional read-only Anki integration (ANKI_COLLECTION)
 docs/                       codebase documentation
 ```
 

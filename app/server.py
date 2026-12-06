@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import anki
 import levels
 import store
 
@@ -440,12 +441,13 @@ def end_cram(conn, cram, discard=False):
 
 
 def stats(conn, level):
+    # "Correct" includes answers marked unsure: the mark only sends the question back for review.
     cats = {c: {"answered": 0, "correct": 0, "unsure": 0, "week_answered": 0, "week_correct": 0,
                 "unseen": 0, "generating": 0} for c in CATEGORIES}
     week = (datetime.now() - timedelta(days=7)).strftime(FMT)
     for r in conn.execute(
-            """SELECT s.category c, COUNT(*) n, SUM(a.correct AND NOT a.unsure) ok, SUM(a.unsure) uns,
-                      SUM(a.answered_at >= ?) wn, SUM(a.answered_at >= ? AND a.correct AND NOT a.unsure) wok
+            """SELECT s.category c, COUNT(*) n, SUM(a.correct) ok, SUM(a.unsure) uns,
+                      SUM(a.answered_at >= ?) wn, SUM(a.answered_at >= ? AND a.correct) wok
                FROM answers a JOIN sets s ON s.id = a.set_id WHERE s.level = ? GROUP BY s.category""",
             (week, week, level)):
         if r["c"] in cats:
@@ -466,7 +468,7 @@ def stats(conn, level):
         if r["c"] in cats:
             cats[r["c"]]["generating"] += r["n"]
     today = datetime.now().strftime("%Y-%m-%d")
-    t = conn.execute("""SELECT COUNT(*) n, SUM(a.correct AND NOT a.unsure) ok FROM answers a
+    t = conn.execute("""SELECT COUNT(*) n, SUM(a.correct) ok FROM answers a
                         JOIN sets s ON s.id = a.set_id WHERE a.answered_at >= ? AND s.level = ?""",
                      (today, level)).fetchone()
     mistakes = [dict(r) for r in conn.execute(
@@ -560,6 +562,9 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 r = cram_result(conn, int(q.get("id", 0) or 0))
             self.send_json(r or {"error": "not found"}, 200 if r else 404)
+        elif url.path == "/api/anki/today":
+            # Optional Anki integration (ANKI_COLLECTION): reviews done in the current Anki day.
+            self.send_json(anki.today())
         elif url.path == "/api/profile":
             with db() as conn:
                 r = conn.execute("SELECT value FROM meta WHERE key = 'learner_profile'").fetchone()

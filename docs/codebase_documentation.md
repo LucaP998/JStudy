@@ -64,6 +64,7 @@ app/                    mounted read-only into the web container at /app
   index.html            the whole UI: HTML, CSS and JS in one file
   levels.py             JLPT structure per level: question types, mock plans, pass marks, scope text
   store.py              DB connection, schema upgrades, settings (shared with the worker)
+  anki.py               optional, read-only Anki integration (ANKI_COLLECTION); off when unset
   schema.sql            SQLite schema
   static/               icons + web app manifest
 worker/
@@ -72,6 +73,7 @@ worker/
   claude_cwd/           empty directory Claude runs in (so it loads no project instructions)
 scripts/setup.sh        installer: checks, .env, compose up, systemd unit
 compose.yaml            web + voicevox services
+compose.override.yaml   (git-ignored, optional) local additions, e.g. the Anki mount + ANKI_COLLECTION
 .env / .env.example     machine settings (port, bind address, uid/gid, claude path, VOICEVOX)
 data/                   (git-ignored) jstudy.db + audio/
 docs/                   this file
@@ -141,7 +143,7 @@ The `data` payload:
 | `set_id`, `item` | The question. `item` is always the **original** item index in the set |
 | `chosen` | Option index picked |
 | `correct` | 1 if right |
-| `unsure` | 1 if 🤔 was on (counts like a mistake for reviews) |
+| `unsure` | 1 if 🤔 was on (counts like a mistake for reviews; still counts as correct in the Profile stats) |
 | `mock_id` | Set if answered inside a mock exam |
 | `cram_id` | Set if answered inside a cram (the cram's score uses the first answer per question) |
 
@@ -227,6 +229,7 @@ A `ThreadingHTTPServer` with one `Handler` class:
 | `GET /static/<file>`, `/favicon.ico` | Icons and manifest |
 | `GET /audio/<file>.mp3` | Listening audio, with HTTP Range support (iOS Safari needs it) |
 | `GET /api/next?mode=&exclude=` | Next set to show. `mode` is `mix`, `review` or a category. `exclude` is the recently shown set ids |
+| `GET /api/anki/today` | Optional Anki integration: `{configured, reviews_today, cards_today, day_start, last_change}`, or `{configured: false}` / `{configured: true, error}`. Counts revlog rows since Anki's day start (`rollover` hour, default 4), leaving out manual reschedules (ease 0, type 4). Reads a copy of the collection + WAL in a temp folder, cached 30 s |
 | `POST /api/answer` | `{set_id, item, chosen, unsure, mock_id?, cram_id?}` → `{correct, answer, answer_id}` |
 | `POST /api/undo` | `{answer_id}`: deletes the latest answer, only if under 10 minutes old |
 | `POST /api/flag` | `{set_id, note}`: "Report a problem", sets status `flagged` |
