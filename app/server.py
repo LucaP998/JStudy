@@ -28,6 +28,7 @@ CATEGORIES = levels.CATEGORIES
 MIX_WEIGHTS = {"vocab": 3, "grammar": 2, "order": 1, "textgrammar": 1, "reading": 2, "listening": 3}
 # A set answered wrong (or "unsure") comes back after the review steps chosen in
 # Settings; each correct review moves it one step; after the last step it is retired.
+NOTE_MAX = 1000              # characters of a comment when asking to rewrite a grammar page
 ASK_MAX = 1000                # characters of a question to Claude about an answered question
 PROFILE_MAX = 4000            # characters of the learner profile sent with every Claude request
 REVIEW_SHARE = 0.35          # chance to show a due review instead of a new set
@@ -96,8 +97,10 @@ def set_payload(row, reason, only_items=None):
         data["item_count"] = len(data["items"])
         data["items"] = [data["items"][i] for i in only_items]
         data["item_map"] = only_items
+    gp = store.grammar_point(row["grammar_id"]) if row["grammar_id"] else None
     return {"id": row["id"], "level": row["level"], "category": row["category"], "subtype": row["subtype"],
             "target": row["target"], "audio": row["audio"], "origin": row["origin"],
+            "grammar": {"id": gp["id"], "form": gp["form"]} if gp else None,
             "reason": reason, **data}
 
 
@@ -135,8 +138,9 @@ def pick_next(conn, level, mode, exclude):
         weights = [MIX_WEIGHTS[c] * (0.5 + rates.get(c, 0.5)) for c in avail]
         cat = random.choices(avail, weights)[0]
         unseen = [r for r in unseen if r["category"] == cat]
-    # Requested sets first (the student asked for them), then oldest first.
-    unseen.sort(key=lambda r: (r["origin"] != "request", r["id"]))
+    # Requested sets first (the student asked for them), then sets written for chosen grammar points (the
+    # neutral ones are kept for mocks, see worker.mock_reserve_low), then oldest first.
+    unseen.sort(key=lambda r: (r["origin"] != "request", not r["steered"], r["id"]))
     return set_payload(unseen[0], "new"), None
 
 
@@ -148,7 +152,8 @@ def active_mock(conn):
 
 def assemble(conn, mock):
     """Fill the mock's empty slots with unseen ready sets of the right type
-    (sets Claude wrote for this mock first). Returns the updated plan."""
+    (sets Claude wrote for this mock first). Sets written for chosen grammar points (steered)
+    are never used: a mock must look like the real exam. Returns the updated plan."""
     plan = json.loads(mock["plan"])
     changed = False
     for slot in plan:
@@ -157,7 +162,7 @@ def assemble(conn, mock):
             continue
         rows = conn.execute(
             """SELECT id FROM sets WHERE status = 'ready' AND level = ? AND category = ? AND subtype = ?
-               AND id NOT IN (SELECT set_id FROM answers)
+               AND id NOT IN (SELECT set_id FROM answers) AND NOT steered
                ORDER BY origin = 'mock' DESC, id LIMIT ?""",
             (mock["level"], slot["category"], slot["subtype"], need)).fetchall()
         for r in rows:
@@ -496,6 +501,33 @@ def stats(conn, level):
             "engine": meta.get("engine"), "usage": json.loads(meta.get("usage") or "{}")}
 
 
+def grammar_list(conn, level):
+    """The level's grammar points with the student's results on each."""
+    st = store.grammar_stats(conn)
+    pages = {r[0] for r in conn.execute("SELECT point_id FROM grammar_pages WHERE status = 'done'")}
+    return {"level": level, "points": [dict(p, stats=st.get(p["id"]), page=p["id"] in pages)
+                                       for p in store.grammar_for(level)]}
+
+
+def grammar_view(conn, pid):
+    """One point: its data, results, explanation page (status) and the latest questions on it."""
+    p = store.grammar_point(pid)
+    if not p:
+        return None
+    page = conn.execute("SELECT status, content, error, note, previous FROM grammar_pages WHERE point_id = ?",
+                        (pid,)).fetchone()
+    recent = []
+    for r in conn.execute("""SELECT s.id, s.subtype, s.data, a.item, a.correct, a.unsure, a.answered_at
+                             FROM answers a JOIN sets s ON s.id = a.set_id WHERE s.grammar_id = ?
+                             ORDER BY a.id DESC LIMIT 8""", (pid,)):
+        it = json.loads(r["data"])["items"][r["item"]]
+        recent.append({"set_id": r["id"], "subtype": r["subtype"], "question": it["question"],
+                       "answer": it["options"][it["answer"]], "correct": bool(r["correct"]) and not r["unsure"],
+                       "unsure": bool(r["unsure"]), "at": r["answered_at"]})
+    return {"point": p, "stats": store.grammar_stats(conn).get(pid),
+            "page": dict(page) if page else None, "recent": recent}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -584,6 +616,16 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/settings":
             with db() as conn:
                 self.send_json(store.get_settings(conn))
+        elif url.path == "/api/grammar":
+            with db() as conn:
+                level = q.get("level") or store.current_level(conn)
+                if level not in levels.LEVELS:
+                    return self.send_json({"need_level": True})
+                self.send_json(grammar_list(conn, level))
+        elif url.path == "/api/grammar/point":
+            with db() as conn:
+                r = grammar_view(conn, q.get("id", ""))
+            self.send_json(r or {"error": "not found"}, 200 if r else 404)
         elif url.path == "/api/stats":
             with db() as conn:
                 self.send_json(stats(conn, store.current_level(conn)))
@@ -724,6 +766,22 @@ class Handler(BaseHTTPRequestHandler):
                                    (body["set_id"], item, chosen if isinstance(chosen, int) else None, text))
                 touch(conn)
                 self.send_json({"id": cur.lastrowid})
+            elif path == "/api/grammar/explain":
+                # Queue the explanation page of a point (again, if it failed).
+                pid = str(body.get("id", ""))
+                if not store.grammar_point(pid):
+                    return self.send_json({"error": "no such grammar point"}, 404)
+                conn.execute("""INSERT INTO grammar_pages (point_id) VALUES (?) ON CONFLICT(point_id) DO UPDATE
+                                SET status = 'pending', error = NULL WHERE status = 'failed'""", (pid,))
+                self.send_json({"ok": True})
+            elif path == "/api/grammar/rewrite":
+                # Rewrite a written page: Claude gets the current text and the student's comment.
+                pid, note = str(body.get("id", "")), str(body.get("note", "")).strip()[:NOTE_MAX]
+                n = conn.execute("""UPDATE grammar_pages SET status = 'pending', error = NULL, note = ?, previous = content
+                                    WHERE point_id = ? AND status = 'done'""", (note, pid)).rowcount
+                if not n:
+                    return self.send_json({"error": "This page is not written yet."}, 409)
+                self.send_json({"ok": True})
             elif path == "/api/review/drop":
                 # "Don't review again": the set leaves the review cycle for good (its answers stay in the stats).
                 n = conn.execute("UPDATE sets SET no_review = 1 WHERE id = ?", (body.get("set_id"),)).rowcount

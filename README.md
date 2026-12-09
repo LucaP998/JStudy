@@ -31,6 +31,13 @@ couch over your home network.
 - **Cram.** Type a weak point ("敬語", "〜わけ・〜はず") and get 10–30 exam-style questions on it: Claude
   picks the question types where the topic fits. Answers are shown after each question; cram
   questions stay out of normal study, mistakes go to your reviews.
+- **Grammar encyclopedia.** Every grammar point of N5–N1 (`app/grammar/points.json`, about 725
+  points) with your right/wrong count on each, search and filters (never tested, missed). Each point has
+  a page Claude writes the first time you open it (meaning, how to form it, nuance, examples, similar
+  grammar, exam traps), your latest questions on it and a button to cram it. After answering a grammar
+  question, one tap opens the page of the point it tested. Practice questions favour points you have never
+  been tested on, then the ones you miss, then the ones you haven't seen for a while; mock exams never use
+  these steered questions, so they stay like the real exam.
 - **Explanations in English** for every question, with readings, why the distractors are wrong
   and mnemonics for look-alike words.
 - **Ask Claude** after answering: type a follow-up question ("why not option 2?", "can I also
@@ -187,6 +194,7 @@ Troubleshooting:
 app/server.py               web server and JSON API (stdlib only)
 app/index.html              the whole UI (one file, no build step)
 app/levels.py               JLPT structure per level: question types, mock plans, pass marks, scope
+app/grammar/points.json     JLPT grammar points N5–N1 (one per line, permanent IDs, levels per point)
 app/store.py                database setup and upgrades (shared with the worker)
 app/schema.sql              SQLite schema
 app/static/                 icons and web app manifest
@@ -211,6 +219,10 @@ Text uses `[漢字|かんじ]` for furigana and `【 】` for the underlined par
 - Speech synthesis: [VOICEVOX](https://voicevox.hiroshiba.jp/) — VOICEVOX:No.7, VOICEVOX:青山龍星,
   VOICEVOX:玄野武宏, VOICEVOX:剣崎雌雄, VOICEVOX:冥鳴ひまり, VOICEVOX:もち子さん, VOICEVOX:雨晴はう.
   Each voice has its own terms of use; check them before publishing any generated audio.
+- Grammar point lists: names compiled from the [Tanos JLPT grammar lists](https://www.tanos.co.uk/jlpt/)
+  (Jonathan Waller, CC BY) and the [Wikibooks JLPT Guide](https://en.wikibooks.org/wiki/JLPT_Guide)
+  (CC BY-SA), checked against the usual JLPT textbook syllabus. Meanings were written for JStudy. The JLPT has published
+  no official grammar list since 2010.
 - App icon drawn with the [Yuji Syuku](https://fonts.google.com/specimen/Yuji+Syuku) font
   (SIL Open Font License).
 

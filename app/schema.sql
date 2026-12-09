@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS sets (
     category    TEXT NOT NULL,      -- vocab | grammar | order | textgrammar | reading | listening
     subtype     TEXT,               -- e.g. 漢字読み, 文脈規定, 即時応答 (exact names from levels.py)
     target      TEXT,               -- word / grammar point tested (dedup, stats)
+    grammar_id  TEXT,               -- point in app/grammar/points.json (grammar / order sets), see store.tag_grammar
+    steered     INTEGER NOT NULL DEFAULT 0,     -- 1 = written for chosen grammar points (never used in mocks)
     data        TEXT NOT NULL,      -- JSON payload
     origin      TEXT NOT NULL DEFAULT 'auto',   -- auto | request | mock | cram
     job_id      INTEGER,
@@ -93,3 +95,17 @@ CREATE TABLE IF NOT EXISTS asks (
     answered_at TEXT
 );
 CREATE INDEX IF NOT EXISTS asks_set ON asks(set_id, item);
+
+-- Grammar encyclopedia: one explanation page per grammar point, written by the worker the first
+-- time someone opens the point (status pending -> running -> done | failed), then kept. "Rewrite" moves
+-- the text to previous, with the student's note, and queues it again.
+CREATE TABLE IF NOT EXISTS grammar_pages (
+    point_id    TEXT PRIMARY KEY,   -- id in app/grammar/points.json
+    status      TEXT NOT NULL DEFAULT 'pending',
+    content     TEXT,               -- plain text with [漢字|かんじ] furigana, like "Ask Claude" answers
+    error       TEXT,
+    note        TEXT,               -- rewrite: the student's comment on what was wrong (may be empty)
+    previous    TEXT,               -- rewrite: the text being replaced (shown to Claude with the note)
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    written_at  TEXT
+);

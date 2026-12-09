@@ -240,6 +240,26 @@ tr.running td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .mockopt b { font-size: 17px; } .mockopt span { color: var(--muted); font-size: 14px; line-height: 1.45; }
 .mockopt:disabled { opacity: .5; }
 @media (max-width: 480px) { .mockopts { grid-template-columns: 1fr; } }
+/* Grammar encyclopedia */
+.gsearch { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  color: var(--ink); font: inherit; }
+.glist { display: grid; gap: 0; }
+.gitem { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; text-align: left; width: 100%;
+  border: 0; border-top: 1px solid var(--line); background: none; color: var(--ink); font: inherit; padding: 9px 4px; cursor: pointer; }
+.gitem:first-child { border-top: 0; }
+.gitem:hover { background: var(--chip); }
+.gitem .f { font-size: 17px; } .gitem .m { grid-column: 1; color: var(--muted); font-size: 13px; line-height: 1.35; }
+.gitem .s { grid-row: 1 / span 2; grid-column: 2; font-size: 13px; white-space: nowrap; text-align: right; }
+.gstat-new { color: var(--muted); } .gstat-ok { color: var(--ok); } .gstat-bad { color: var(--bad); }
+.gform { font-size: 26px; margin: 2px 0 4px; }
+.gpage p { margin: 0 0 10px; line-height: 1.9; } .gpage ul { margin: 0 0 10px; padding-left: 20px; line-height: 1.9; }
+.gpage .gh { font-weight: 700; margin: 14px 0 4px; }
+.grewrite { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.grewrite textarea { width: 100%; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); color: var(--ink); font: inherit; font-size: 14px; }
+.glink { display: inline-block; margin-top: 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--card);
+  color: var(--ink); font: inherit; font-size: 14px; padding: 5px 12px; cursor: pointer; }
+.glink:hover { border-color: var(--accent); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg);
   padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 10; }
 </style>
@@ -333,6 +353,7 @@ document.addEventListener("click", e => {
 }, true);
 // Page menu (☰, top right): Study, then the exam practice pages (Mock exam, Cram), then Profile, Settings.
 const PAGES = [["study", "📖", "Study", "Questions and reviews"],
+               ["grammar", "📕", "Grammar", "Every grammar point of the level, with your results"],
                ["Exam practice"],
                ["mock", "📝", "Mock exam", "A full or half JLPT exam, scored like the real one"],
                ["cram", "📚", "Cram", "Many exam questions on one topic, e.g. keigo"],
@@ -358,6 +379,7 @@ function goTo(tab) {
   if (st.tab === "study") st.set ? render() : loadNext();
   else if (st.tab === "mock") loadMock();
   else if (st.tab === "cram") st.set && !st.answered ? render() : loadCram();
+  else if (st.tab === "grammar") loadGrammar();
   else renderStats();
 }
 function toggleNavMenu(open) {
@@ -561,6 +583,7 @@ async function answer(i) {
   $("#post").innerHTML = `<div class="result ${r.correct ? "ok" : "bad"}">
       <b>${r.correct ? (st.unsure ? "Correct (marked unsure, it will come back)" : "Correct") : "Wrong, it will come back for review"}</b>${jp(it.explanation)}</div>
     ${s.script ? transcript(s, it, r.answer) : ""}
+    ${grammarLink(s)}
     ${askButton(s.id, askItem(), i)}
     <div class="row"><button class="small" id="undoBtn" title="Mis-tapped? Take the answer back (key: u)">↶ Undo</button>
       <button class="link" id="flagBtn">Report a problem with this question</button>${dropBtn(s)}
@@ -1193,7 +1216,7 @@ function reviewHtml(s, all = false) {
       <div class="opts">${it.options.map((o, k) => `<div class="opt ${k === it.answer ? "right" : k === mark.chosen ? "wrong" : ""}">
         <span class="num">${k + 1}</span><span>${jp(o)}</span></div>`).join("")}</div>
       <div class="result ${mark.correct ? "ok" : "bad"}"><b>${mark.chosen === null ? "Not answered" : mark.correct ? (mark.unsure ? "Correct, but unsure" : "Correct") : "Wrong"}</b>${jp(it.explanation)}</div>
-      ${askButton(s.id, i, mark.chosen)}`;
+      ${grammarLink(s)}${askButton(s.id, i, mark.chosen)}`;
   }).join("");
   return `<div class="mistake"><div class="meta"><span class="tag">${CATS[s.category]}</span><span class="tag">${esc(s.subtype || "")}</span></div>
     ${s.audio ? `<audio controls preload="none" src="/audio/${esc(s.audio)}" style="width:100%;margin-bottom:8px"></audio>` : ""}
@@ -1217,6 +1240,132 @@ document.addEventListener("keydown", e => {
   else if (e.key === "p") $("#playBtn")?.click();
   else if (st.answered && e.key === "u") $("#undoBtn")?.click();
 });
+
+// ------------------------------------------------------------ Grammar encyclopedia
+// List of the level's grammar points (app/grammar/points.json) with the student's results; one page per
+// point with an explanation Claude writes the first time it is opened (then kept), and recent questions.
+const gr = {data: null, point: null, view: null, q: "", filter: "all", from: null, timer: null};
+const GFILTERS = [["all", "All"], ["new", "Never tested"], ["weak", "Missed"], ["tested", "Tested"]];
+const grammarLink = s => s.grammar ? `<button type="button" class="glink" data-gid="${esc(s.grammar.id)}">📕 ${jp(s.grammar.form)} · grammar page</button>` : "";
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-gid]");
+  if (b) openGrammar(b.dataset.gid, st.tab);
+});
+function openGrammar(id, from) {
+  gr.point = id; gr.view = null; gr.from = from && from !== "grammar" ? from : gr.from;
+  goTo("grammar");
+}
+async function loadGrammar() {
+  clearTimeout(gr.timer);
+  if (gr.point) return loadGrammarPoint();
+  const d = gr.data = await api("/api/grammar");
+  if (st.tab !== "grammar" || gr.point) return;
+  if (d.need_level) { refreshStats(); return renderWelcome(); }
+  renderGrammarList();
+}
+const gstat = x => !x ? '<span class="gstat-new">not tested</span>'
+  : `<span class="gstat-ok">✓${x.correct}</span> <span class="${x.wrong ? "gstat-bad" : "gstat-new"}">✗${x.wrong}</span>`;
+function grammarRows() {
+  const q = gr.q.trim().toLowerCase().replace(/[〜～\s]/g, "");
+  return gr.data.points.filter(p => {
+    const x = p.stats;
+    if (gr.filter === "new" && x) return false;
+    if (gr.filter === "weak" && !(x && x.wrong)) return false;
+    if (gr.filter === "tested" && !x) return false;
+    if (!q) return true;
+    return [p.form, ...p.variants, p.meaning].some(t => t.toLowerCase().replace(/[〜～\s]/g, "").includes(q));
+  });
+}
+function renderGrammarList() {
+  const d = gr.data, pts = d.points, tested = pts.filter(p => p.stats).length, weak = pts.filter(p => p.stats?.wrong).length;
+  $("#main").innerHTML = `<h2 class="pagetitle">${esc(d.level)} grammar</h2>
+    <div class="card"><div class="kpis">
+      <div class="kpi"><div class="v">${pts.length}</div><div class="l">grammar points</div></div>
+      <div class="kpi"><div class="v">${tested}</div><div class="l">tested in questions</div></div>
+      <div class="kpi"><div class="v">${weak}</div><div class="l">missed at least once</div></div></div>
+    <p class="muted" style="margin:10px 0 0">Practice questions favour points you have never been tested on, then the ones you miss,
+      then the ones you haven't seen for a while. Mock exams are never affected.</p></div>
+    <div class="card"><input class="gsearch" id="gq" type="search" placeholder="Search: 〜わけ, in spite of…" value="${esc(gr.q)}" autocomplete="off">
+      <div class="chips chiprow" style="margin:10px 0 4px">${GFILTERS.map(([k, v]) =>
+        `<button data-gf="${k}" class="${k === gr.filter ? "on" : ""}">${v}</button>`).join("")}</div>
+      <div class="glist" id="glist"></div></div>`;
+  const draw = () => {
+    const rows = grammarRows();
+    $("#glist").innerHTML = rows.length ? rows.map(p => `<button type="button" class="gitem" data-gp="${p.id}">
+        <span class="f">${jp(p.form)}</span><span class="s">${gstat(p.stats)}${p.page ? " 📄" : ""}</span>
+        <span class="m">${esc(p.meaning)}</span></button>`).join("")
+      : '<p class="muted">No grammar point matches.</p>';
+    $("#glist").querySelectorAll("[data-gp]").forEach(b => b.onclick = () => openGrammar(b.dataset.gp));
+  };
+  $("#gq").oninput = e => { gr.q = e.target.value; draw(); };
+  document.querySelectorAll("[data-gf]").forEach(b => b.onclick = () => {
+    gr.filter = b.dataset.gf; document.querySelectorAll("[data-gf]").forEach(x => x.classList.toggle("on", x === b)); draw(); });
+  draw();
+}
+async function loadGrammarPoint() {
+  clearTimeout(gr.timer);
+  const id = gr.point;
+  let v = await api(`/api/grammar/point?id=${encodeURIComponent(id)}`);
+  if (v.error) { gr.point = null; return loadGrammar(); }
+  if (!v.page || v.page.status === "failed" && !gr.view) {   // first visit: ask for the explanation (a failed one is retried once)
+    if (!v.page) { await api("/api/grammar/explain", {id}); v = await api(`/api/grammar/point?id=${encodeURIComponent(id)}`); }
+  }
+  if (st.tab !== "grammar" || gr.point !== id) return;
+  gr.view = v;
+  renderGrammarPoint();
+  if (v.page && ["pending", "running"].includes(v.page.status)) gr.timer = setTimeout(() => st.tab === "grammar" && gr.point === id && loadGrammarPoint(), 3000);
+}
+function pageHtml(text) {   // Claude's entry: section titles are lines on their own (Meaning, Examples, …)
+  const TITLES = /^(Meaning|How to form it|Nuance and usage|Examples|Similar grammar|On the exam)\b.{0,40}$/;
+  return text.trim().split(/\n\s*\n/).map(block => {
+    const lines = block.split("\n");
+    let head = "";
+    if (TITLES.test(lines[0].trim())) head = `<div class="gh">${esc(lines.shift().trim())}</div>`;
+    if (!lines.length) return head;
+    return head + (lines.every(l => /^\s*[-•] /.test(l))
+      ? `<ul>${lines.map(l => `<li>${jp(l.replace(/^\s*[-•] /, ""))}</li>`).join("")}</ul>`
+      : `<p>${lines.map(jp).join("<br>")}</p>`);
+  }).join("");
+}
+function renderGrammarPoint() {
+  const {point: p, stats: x, page, recent} = gr.view;
+  const back = gr.from ? `<button class="small" id="gBack">← Back to ${gr.from === "study" ? "the question" : gr.from}</button>` : "";
+  const status = !page || page.status === "pending" || page.status === "running"
+    ? `<div class="empty" style="padding:24px"><div class="spinner"></div><div>${page?.previous ? "Claude is rewriting this page" + (page.note ? " with your comment" : "") : "Claude is writing this page"} (about a minute). It is kept for next time.</div></div>`
+    : page.status === "failed" ? `<p class="muted">The page could not be written: ${esc(page.error || "error")}.</p><button class="small" id="gRetry">Try again</button>`
+    : `<div class="gpage">${pageHtml(page.content || "")}</div>
+      <details class="grewrite"><summary class="link" style="display:inline">✏️ Something wrong? Rewrite this page</summary>
+        <form id="gRewrite"><textarea name="note" rows="3" maxlength="1000" placeholder="Optional: what is wrong or missing, e.g. 'the second example sounds unnatural' or 'explain the difference from 〜ものの better'"></textarea>
+        <div class="row"><button class="small" type="submit">Rewrite</button><span class="muted">Claude gets the current text and your comment.</span></div></form></details>`;
+  $("#main").innerHTML = `<div class="row" style="margin:0 0 10px">${back}<button class="small" id="gAll">☰ All ${esc(st.stats?.level || "")} grammar</button></div>
+    <div class="card"><div class="meta">${p.levels.map(l => `<span class="tag">${l}</span>`).join("")}<span class="tag">${esc(p.kind)}</span></div>
+      <div class="gform">${jp(p.form)}</div>
+      ${p.variants.length ? `<div class="muted">Also: ${p.variants.map(jp).join("、")}</div>` : ""}
+      <p style="margin:8px 0 0">${esc(p.meaning)}</p>
+      <p class="muted" style="margin:8px 0 0">${x ? `Your results: ${gstat(x)} in ${x.answered} answer${x.answered === 1 ? "" : "s"}, last on ${esc(x.last.slice(0, 10))}` : "Not tested in your questions yet."}</p>
+      <div class="row"><button class="small" id="gCram" title="A cram session: about 10 exam questions on this point">📚 Practise this point</button></div></div>
+    <div class="card">${status}</div>
+    ${recent.length ? `<div class="card"><h2>Your latest questions on it</h2>${recent.map(r => `<div class="mistake">
+      <div class="meta"><span class="tag">${esc(r.subtype)}</span><span class="${r.correct ? "gstat-ok" : "gstat-bad"}">${r.correct ? "✓ right" : r.unsure ? "✓ right, unsure" : "✗ wrong"}</span><span class="muted">${esc(r.at.slice(0, 10))}</span></div>
+      <div class="question">${jp(r.question)}</div><div class="muted">Answer: ${jp(r.answer)}</div></div>`).join("")}</div>` : ""}`;
+  if (back) $("#gBack").onclick = () => { const t = gr.from; gr.from = null; gr.point = null; goTo(t); };
+  $("#gAll").onclick = () => { gr.point = null; gr.from = null; loadGrammar(); window.scrollTo(0, 0); };
+  if ($("#gRetry")) $("#gRetry").onclick = async () => { await api("/api/grammar/explain", {id: p.id}); loadGrammarPoint(); };
+  if ($("#gRewrite")) $("#gRewrite").onsubmit = async e => {
+    e.preventDefault();
+    const r = await api("/api/grammar/rewrite", {id: p.id, note: e.target.elements.note.value});
+    if (r.error) return toast(r.error);
+    loadGrammarPoint();
+  };
+  $("#gCram").onclick = async () => {
+    const topic = `${p.form} (${p.meaning})`.slice(0, 80);
+    const r = await api("/api/cram/start", {topic, size: 10});
+    if (r.error) return toast(r.error);
+    gr.from = null;
+    goTo("cram");
+  };
+  bindFuri();
+}
 
 function jobLabel(j) {
   const why = {auto: "auto", mock: "mock exam", request: "asked", cram: "cram"}[j.origin] || j.origin;
@@ -1323,7 +1472,7 @@ async function showAnki() {
 async function renderStats() {
   await refreshStats();
   if (st.profile.text === null) st.profile.text = (await api("/api/profile")).text ?? "";
-  if (QUESTION_TABS.includes(st.tab)) return;
+  if (QUESTION_TABS.includes(st.tab) || st.tab === "grammar") return;
   if (!st.stats.level) return renderWelcome();
   const P = st.tab === "profile", S = st.tab === "settings";
   const s = st.stats, workerOn = s.worker_seen && (Date.now() - new Date(s.worker_seen.replace(" ", "T"))) < 90000;
@@ -1355,7 +1504,7 @@ async function renderStats() {
       weak points, what to practise more. Your recent mistakes are added automatically, so keep this for things that last. Every
       question still follows the real JLPT; asking for more of one thing (say, onomatopoeia) shifts the mix towards it.</p>
     <form class="gen" id="profileForm" autocomplete="off">
-      <textarea name="text" maxlength="4000" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" placeholder="${esc(PROFILE_HINT)}">${esc(st.profile.draft ?? st.profile.text ?? "")}</textarea>
+      <textarea name="text" maxlength="4000" style="${localStorage.profileHeight ? `height:${esc(localStorage.profileHeight)}` : ""}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" placeholder="${esc(PROFILE_HINT)}">${esc(st.profile.draft ?? st.profile.text ?? "")}</textarea>
       <div style="display:flex;gap:10px;align-items:center"><button class="next" style="margin:0;flex:0 0 auto;padding-inline:22px">Save</button>
         <span class="muted" id="profileState">${st.profile.draft !== null && st.profile.draft !== st.profile.text ? "Unsaved changes" : ""}</span></div>
     </form>
@@ -1400,6 +1549,8 @@ async function renderStats() {
 
 function bindProfile() {
   const pf = $("#profileForm"), box = pf.elements.namedItem("text");
+  // The page re-renders every 10 s: remember a size the student dragged the box to (also across reloads).
+  new ResizeObserver(() => { if (box.style.height) localStorage.profileHeight = box.style.height; }).observe(box);
   box.oninput = () => { st.profile.draft = box.value;
     $("#profileState").textContent = box.value !== st.profile.text ? "Unsaved changes" : ""; };
   pf.onsubmit = async e => {
@@ -1432,7 +1583,7 @@ function bindGenerate(s) {
 }
 
 setInterval(() => { if (QUESTION_TABS.includes(st.tab) && !document.hidden) refreshStats(); }, 60000);
-setInterval(() => { if (!QUESTION_TABS.includes(st.tab) && !document.hidden && !document.activeElement.matches("input,select,textarea")) renderStats(); }, 10000);
+setInterval(() => { if (!QUESTION_TABS.includes(st.tab) && st.tab !== "grammar" && !document.hidden && !document.activeElement.matches("input,select,textarea")) renderStats(); }, 10000);
 applyFuri();
 renderModes();
 loadNext();

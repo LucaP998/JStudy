@@ -105,6 +105,8 @@ rows written before levels existed.
 | `category` | `vocab`, `grammar`, `order`, `textgrammar`, `reading`, `listening` |
 | `subtype` | Exact JLPT question-type name from `levels.py`, e.g. `漢字読み`, `即時応答` |
 | `target` | The word or grammar point tested. Used to avoid repeats and to list mistakes |
+| `grammar_id` | Grammar and sentence-order sets: the point in `app/grammar/points.json` they test. Given by Claude in a steered batch, otherwise matched from `target` (`store.match_grammar`; `store.tag_grammar` retries untagged sets at every start, so points added to the list also tag old sets) |
+| `steered` | 1 = written for grammar points the worker picked. `assemble` never puts these in a mock |
 | `data` | JSON payload, see below |
 | `origin` | `auto` (top-up), `request` ("Generate more"), `mock` (written for a running mock), `cram` (written for a cram) |
 | `job_id` | The job that produced it |
@@ -183,6 +185,11 @@ The `data` payload:
 | `status` | `pending`, `running`, `done` or `failed` |
 | `error` | Error text when `failed` |
 
+**`grammar_pages`**: the grammar encyclopedia's explanation pages, one per point (`point_id` = id in
+`app/grammar/points.json`). `status` `pending` → `running` → `done` or `failed`; `content` is plain text with
+furigana markup, kept once written. "Rewrite this page" (with an optional comment) stores the old text in
+`previous` and the comment in `note`, and queues the page again.
+
 **`meta`**: key/value store for everything else.
 
 | Key | Written by | Meaning |
@@ -255,6 +262,10 @@ A `ThreadingHTTPServer` with one `Handler` class:
 | `POST /api/ask` | `{set_id, item, chosen, question}` → `{id}`. At most 3 pending at a time (429 otherwise) |
 | `GET /api/ask?id=` | Poll one ask: `{status, answer, error}` |
 | `GET /api/asks?set_id=&item=` | Earlier asks about that question (chat history) |
+| `GET /api/grammar?level=` | Grammar points of the level (default: the current one), each with `stats` (`{answered, correct, wrong, last}` or null) and `page` (an explanation exists) |
+| `GET /api/grammar/point?id=` | One point: `point`, `stats`, `page` (`{status, content, error}` or null) and the 8 latest answers to questions on it |
+| `POST /api/grammar/explain` | `{id}`: queue the point's explanation page (again, if it failed). The worker writes it in its "Ask Claude" thread |
+| `POST /api/grammar/rewrite` | `{id, note}`: rewrite a written page. The current text moves to `previous`, the optional comment to `note`, and Claude writes a new version from both (`REWRITE_NOTE`). 409 if the page isn't written yet |
 
 ### Picking the next question (`pick_next`)
 
@@ -359,6 +370,13 @@ It is put together from these parts, in order:
 6. The student's recent mistakes in this category (`recent_mistakes`): at most 8 distinct targets.
    A target stops appearing once 2 newer sets have practised it (`REPRACTICE`).
 7. The last 150 targets of the category, which must not be reused (`AVOID_TARGETS`).
+7b. Grammar and sentence-order batches of `auto` or `request` jobs without a focus (never mock or cram
+   jobs) get `grammar_section`: about n + 4 points from `pick_grammar_points`, a weighted random draw of
+   the level's points (never tested 3; tested 0.5 + 3 × smoothed error rate + up to 1 for 30 days unseen),
+   leaving out points of unseen sets and of the latest 40 sets. Claude returns the point's id in
+   `grammar_id`; such sets are saved with `steered = 1`. Exception: an `auto` batch is written neutral while
+   fewer unseen neutral sets of the category are ready than a full mock needs (`mock_reserve_low`), so mocks
+   never wait for these sections. `pick_next` shows steered sets before neutral ones for the same reason.
 8. For reading, text grammar and listening, `variety_briefs`:
    - Gives each set a random topic area from `TOPICS`. Reading also gets a random kind of text from
      `TEXT_TYPES` (説明文, 随筆, 意見文, column); listening gets a scene from `LISTENING_SCENES` (work, school,
@@ -380,6 +398,19 @@ After the call, each set goes through these steps:
   - A `script` for listening.
 - `shuffle_options` shuffles the options, because LLMs favour certain answer positions. It also sets
   `audio_options` for 即時応答.
+
+### Grammar points and pages
+
+- `app/grammar/points.json`: one point per line, `{id, form, variants, kind, meaning, levels}`. IDs are
+  permanent (answers are counted per id): never renumber or reuse one, only append. A point can have
+  several levels (many N2 textbook points are also N3). Homonyms are separate points with a `（…）` note in the
+  form, e.g. `〜と（条件）`.
+- `store.py`: `grammar_points`, `grammar_for(level)`, `match_grammar(target, level)`, `tag_grammar`,
+  `grammar_stats` (counts every level's answers, so a point practised at N3 shows at N2 too).
+- Pages: table `grammar_pages`. Opening a point without a page queues one; `grammar_page_step` (in the
+  ask thread, after pending asks) writes it with `GRAMMAR_PAGE_PROMPT` and it is kept. A rewrite adds
+  `REWRITE_NOTE` with the previous text and the student's comment, so the same mistake isn't repeated.
+- To add a point: append a line with the next id. To fix a wrong tag, add a variant or set `sets.grammar_id`.
 
 ### "Ask Claude" (`ask_loop`, `answer_ask`)
 
@@ -483,7 +514,7 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
 ### State
 
 - **`st`**: the main state object.
-  - `tab`: `study`, `mock`, `cram`, `profile` or `settings` (`QUESTION_TABS` = the first three).
+  - `tab`: `study`, `mock`, `cram`, `grammar`, `profile` or `settings` (`QUESTION_TABS` = the first three).
   - `mode`: `mix`, `review` or a category (Study page chips).
   - `cards`: the question card state (`set`, `item`, `answered`…) of the page you left, so Study and
     Cram each keep their own question (`goTo` swaps them).
@@ -495,6 +526,10 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
   - `gen`: the "Generate more" form.
   - `ask`: the Ask Claude chat for the current question.
 - **`mk`**: the mock exam state. **`cr`**: the cram state (`data` = last `/api/cram`, `result`, start form).
+- **`gr`**: the Grammar page: `data` (the list), `point` (open point id, or null for the list), `view`
+  (last `/api/grammar/point`), `q` and `filter` (search box and chips), `from` (the tab to go back to when
+  the point was opened from a question's 📕 link: `grammarLink`, `openGrammar`). The open point polls every
+  3 s while its page is being written. The Grammar tab is left out of the 10-second stats refresh.
 - **`localStorage`**: remembers `mode`, `speed` and `furi` (the furigana mode).
 
 ### Helpers

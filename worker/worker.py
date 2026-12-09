@@ -91,6 +91,12 @@ USAGE_MAX_AGE = timedelta(minutes=10)     # refresh the usage reading this often
 RECENT_MISTAKES = 8                       # mistakes shown to Claude per batch (distinct targets)
 REPRACTICE = 2                            # newer sets per missed target before it stops being re-practised
 AVOID_TARGETS = 150                       # recent targets Claude should not repeat
+# Grammar point steering (app/grammar/points.json): ordinary grammar / sentence-order batches get a weighted
+# random pick of the level's points (never tested > often missed > not seen for a while). Mock and cram jobs,
+# and requests with a focus, are never steered; mocks also skip steered sets (server.assemble). An automatic
+# batch is not steered either while fewer neutral sets are ready than a full mock needs (mock_reserve_low).
+STEER_EXTRA = 4                           # candidates offered beyond the number of sets asked for
+STEER_RECENT = 40                         # points of this many latest sets (and of unseen sets) are left out
 
 # VOICEVOX voices (speaker style ids). Narrator: No.7 アナウンス.
 NARRATOR = 30
@@ -189,6 +195,7 @@ SCHEMA_JSON = {
         "properties": {
             "subtype": {"type": "string"},
             "target": {"type": "string"},
+            "grammar_id": {"type": "string"},
             "passage": {"type": "string"},
             "script": {"type": "array", "items": {
                 "type": "object",
@@ -450,16 +457,86 @@ def answer_ask(conn, ask):
     return text
 
 
+GRAMMAR_PAGE_PROMPT = """You are a precise, friendly Japanese teacher writing one entry of a grammar reference in a JLPT
+study app, for a student preparing for the JLPT {levels}. The entry is about this grammar point:
+
+{point}
+
+Write the entry in English, with Japanese examples. Sections, each starting with its title alone on a line:
+Meaning
+How to form it (what it attaches to: verb form, noun, adjective…; a compact list)
+Nuance and usage (register: spoken or written, formal or casual; typical situations; what it implies)
+Examples (4–5 natural example sentences at the level, each followed by its English translation on the next line)
+Similar grammar (the points students confuse it with, and exactly how each one differs)
+On the exam (the traps JLPT questions use with this point: typical wrong options, what to look for)
+
+- Plain text only: no markdown headings, bold, tables or code. Short paragraphs separated by a blank line;
+  simple "- " lists are fine.
+- Write furigana with the markup [漢字|かんじ], one word per bracket, okurigana outside: [食|た]べる. Give furigana
+  to kanji above the level.
+- Be accurate: if usage varies or a source disagrees, say so briefly rather than inventing a rule.
+- About 250–450 words. Output only the entry."""
+
+
+REWRITE_NOTE = """# Rewrite
+This entry already exists (below). The student asked for a new version{why}. Write the whole entry again in
+the same format: fix what the comment points out, check every rule, form and example sentence again, keep
+what was right, and do not repeat the mistake.
+
+## The current entry
+{previous}"""
+
+
+def write_grammar_page(conn, pid):
+    p = store.grammar_point(pid)
+    if not p:
+        raise RuntimeError("unknown grammar point")
+    point = (f"{p['form']}" + (f" (forms: {', '.join(p['variants'])})" if p["variants"] else "")
+             + f"\nShort meaning in the app's list: {p['meaning']}")
+    prompt = GRAMMAR_PAGE_PROMPT.replace("{levels}", "/".join(p["levels"])).replace("{point}", point)
+    page = conn.execute("SELECT note, previous FROM grammar_pages WHERE point_id = ?", (pid,)).fetchone()
+    if page and page["previous"]:
+        why = f", with this comment: \"{page['note']}\"" if page["note"] else " (no comment given)"
+        prompt += "\n\n" + REWRITE_NOTE.replace("{why}", why).replace("{previous}", page["previous"])
+    text = str(claude_call(prompt, store.get_settings(conn)["model"]).get("result") or "").strip()
+    if not text:
+        raise RuntimeError("empty page")
+    return text
+
+
+def grammar_page_step(conn):
+    """Write one pending grammar encyclopedia page, if any. Returns True if it did something."""
+    page = conn.execute("SELECT point_id FROM grammar_pages WHERE status = 'pending' ORDER BY created_at LIMIT 1").fetchone()
+    if not page:
+        return False
+    pid = page["point_id"]
+    conn.execute("UPDATE grammar_pages SET status = 'running' WHERE point_id = ?", (pid,))
+    conn.commit()
+    t0 = time.time()
+    try:
+        text = write_grammar_page(conn, pid)
+        conn.execute("""UPDATE grammar_pages SET status = 'done', content = ?, error = NULL,
+                        written_at = datetime('now', 'localtime') WHERE point_id = ?""", (text, pid))
+        log(f"grammar page {pid}: written in {time.time() - t0:.0f}s")
+    except Exception as exc:
+        conn.execute("UPDATE grammar_pages SET status = 'failed', error = ? WHERE point_id = ?", (str(exc)[:300], pid))
+        log(f"grammar page {pid}: failed ({exc})")
+    conn.commit()
+    return True
+
+
 def ask_loop():
-    """Thread: answer pending "Ask Claude" questions, oldest first."""
+    """Thread: answer pending "Ask Claude" questions, oldest first, then write requested grammar pages."""
     conn = db()
     conn.execute("UPDATE asks SET status = 'pending' WHERE status = 'running'")   # interrupted by a restart
+    conn.execute("UPDATE grammar_pages SET status = 'pending' WHERE status = 'running'")
     conn.commit()
     while True:
         try:
             ask = conn.execute("SELECT * FROM asks WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
             if not ask:
-                time.sleep(1)
+                if not grammar_page_step(conn):
+                    time.sleep(1)
                 continue
             conn.execute("UPDATE asks SET status = 'running' WHERE id = ?", (ask["id"],))
             conn.commit()
@@ -545,7 +622,59 @@ def variety_briefs(conn, level, category, n):
     return out
 
 
-def build_prompt(conn, level, category, n, focus, cram_id=None):
+def pick_grammar_points(conn, level, k):
+    """k grammar points of the level, drawn at random with weights: never tested 3; tested ones
+    0.5 + 3 × (smoothed) error rate + up to 1 for the time since last seen (full after 30 days).
+    Points of unseen sets and of the latest sets are left out, so a batch brings new ones."""
+    marks = ",".join("?" * len(store.GRAMMAR_CATEGORIES))
+    busy = {r[0] for r in conn.execute(
+        f"""SELECT grammar_id FROM sets WHERE grammar_id IS NOT NULL AND category IN ({marks}) AND (
+              id IN (SELECT id FROM sets WHERE category IN ({marks}) ORDER BY id DESC LIMIT ?)
+              OR (status IN ('ready', 'needs_audio') AND id NOT IN (SELECT set_id FROM answers)))""",
+        (*store.GRAMMAR_CATEGORIES, *store.GRAMMAR_CATEGORIES, STEER_RECENT))}
+    st, now = store.grammar_stats(conn), datetime.now()
+    pool, weights = [], []
+    for p in store.grammar_for(level):
+        if p["kind"] == "word" or p["id"] in busy:
+            continue
+        g = st.get(p["id"])
+        if not g:
+            w = 3.0
+        else:
+            days = (now - datetime.strptime(g["last"], TIME_FMT)).days
+            w = 0.5 + 3 * (g["wrong"] + 0.5) / (g["answered"] + 1) + min(days / 30, 1)
+        pool.append(p)
+        weights.append(w)
+    picked = []
+    while pool and len(picked) < k:
+        i = random.choices(range(len(pool)), weights)[0]
+        picked.append(pool.pop(i))
+        weights.pop(i)
+    return picked
+
+
+def mock_reserve_low(conn, level, category):
+    """True when fewer unseen neutral (not steered) sets of the category are ready than a full mock needs.
+    Mocks only take neutral sets, so an automatic batch is then written without chosen grammar points."""
+    need = sum(s["count"] for s in levels.mock_plan(level, "full") if s["category"] == category)
+    have = conn.execute("""SELECT COUNT(*) FROM sets WHERE level = ? AND category = ? AND status = 'ready'
+                           AND origin != 'cram' AND NOT steered AND id NOT IN (SELECT set_id FROM answers)""",
+                        (level, category)).fetchone()[0]
+    return have < need
+
+
+def grammar_section(points):
+    lines = [f"- {p['id']}: {p['form']}" + (f" (also {', '.join(p['variants'][:3])})" if p["variants"] else "")
+             + f" = {p['meaning']}" for p in points]
+    return ("# Grammar points for this batch\nBuild each new set around one of these grammar points, in this order "
+            "(skip one only if it cannot make a natural question of the subtype; this list wins over the "
+            "\"already used\" list below). The point is what the correct answer tests; the other options are other "
+            "real grammar of the level, and the difficulty stays that of the real exam. Put the point's id in "
+            "grammar_id and its form in target. A set that practises one of the student's mistakes instead "
+            "leaves grammar_id empty.\n" + "\n".join(lines))
+
+
+def build_prompt(conn, level, category, n, focus, cram_id=None, points=None):
     targets = [r[0] for r in conn.execute(
         "SELECT target FROM sets WHERE level = ? AND category = ? AND target IS NOT NULL ORDER BY id DESC LIMIT ?",
         (level, category, AVOID_TARGETS))]
@@ -573,6 +702,8 @@ def build_prompt(conn, level, category, n, focus, cram_id=None):
                       "# Targets already used recently: do NOT use any of these as a target again (only exception: "
                       "a word from the mistakes list above, once). ")
                      + "Never use the same target twice in one batch.\n" + "、".join(dict.fromkeys(targets)))
+    if points:
+        parts.append(grammar_section(points))
     if category in VARIED_CATEGORIES:
         parts.append(variety_briefs(conn, level, category, n))
     if focus:
@@ -638,8 +769,12 @@ def run_job(conn, job):
         set_meta(conn, "worker_note", f"Claude is writing {n} {level} {cat} set(s)…")
         log(f"job {job['id']}: asking Claude for {n} {level} {cat} set(s)")
         t0 = time.time()
+        steer = (cat in store.GRAMMAR_CATEGORIES and job["origin"] in ("auto", "request")
+                 and not job["focus"] and not job["cram_id"]
+                 and not (job["origin"] == "auto" and mock_reserve_low(conn, level, cat)))
+        points = pick_grammar_points(conn, level, n + STEER_EXTRA) if steer else None
         try:
-            sets = run_claude(build_prompt(conn, level, cat, n, job["focus"], job["cram_id"]),
+            sets = run_claude(build_prompt(conn, level, cat, n, job["focus"], job["cram_id"], points),
                               store.get_settings(conn)["model"])
         except Exception as exc:
             failures += 1
@@ -663,11 +798,16 @@ def run_job(conn, job):
                 if s["items"][0].get("audio_options"):
                     s["items"][0]["options"] = [strip_hmm(o) for o in s["items"][0]["options"]]
             data = fix_ruby({k: s.get(k) for k in ("passage", "script", "items") if s.get(k)})
+            gid = None
+            if cat in store.GRAMMAR_CATEGORIES:
+                offered = {p["id"] for p in points or []}
+                gid = s.get("grammar_id") if s.get("grammar_id") in offered else store.match_grammar(s["target"], level)
             conn.execute(
-                "INSERT INTO sets (level, category, subtype, target, data, origin, job_id, cram_id, status) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO sets (level, category, subtype, target, data, origin, job_id, cram_id, status, grammar_id, "
+                "steered) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (level, cat, s["subtype"], s["target"], json.dumps(data, ensure_ascii=False), origin, job["id"],
-                 job["cram_id"], "needs_audio" if cat == "listening" else "cram" if origin == "cram" else "ready"))
+                 job["cram_id"], "needs_audio" if cat == "listening" else "cram" if origin == "cram" else "ready",
+                 gid, 1 if points else 0))
         made = min(len(good), remaining)
         remaining -= made
         conn.execute("UPDATE jobs SET made = made + ? WHERE id = ?", (made, job["id"]))
