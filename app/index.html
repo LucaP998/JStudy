@@ -239,6 +239,12 @@ tr.running td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .mockopt:hover { border-color: var(--accent); }
 .mockopt b { font-size: 17px; } .mockopt span { color: var(--muted); font-size: 14px; line-height: 1.45; }
 .mockopt:disabled { opacity: .5; }
+.sheeth { margin: 18px 0 6px; font-size: 16px; } .sheetgrp { margin-bottom: 10px; } .sheetm { font-weight: 600; margin: 6px 0 2px; }
+.sheetrow { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.sheetn { min-width: 44px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.bub { width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--card); color: var(--ink);
+  font-size: 20px; line-height: 1; cursor: pointer; padding: 0; }
+.bub.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
 @media (max-width: 480px) { .mockopts { grid-template-columns: 1fr; } }
 /* Grammar encyclopedia */
 .gsearch { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
@@ -775,6 +781,7 @@ async function loadMock() {
   clearTimeout(st.waitTimer);
   mk.data = await api("/api/mock");
   if (mk.data.need_level) { refreshStats(); return renderWelcome(); }
+  mk.paper = mk.data.mock?.paper ? await api("/api/mock/paper?furi=all") : null;
   renderMock();
   refreshStats();
 }
@@ -871,12 +878,17 @@ function renderMock() {
       <div class="mockopts">${["half", "full"].map(sz => `<button class="mockopt" data-size="${sz}">
         <b>${sz === "half" ? "Half" : "Full"} mock</b><span>~${d.sizes[sz]} questions · ${duration(d.sizes[sz])}</span></button>`).join("")}</div>
       <p class="muted">Mistakes also enter the normal review cycle. Changed your mind? You can stop a mock at any time and
-        discard it, as if you never started.</p></div>
+        discard it, as if you never started.</p>
+      <h3 style="margin:18px 0 4px">🖨 On paper</h3>
+      <p style="margin:0">Print the exam booklets like the real 問題用紙, answer with a pen while you keep time with a real clock,
+        play the listening section from the app in one go, then type your answers into an answer sheet here for the score.</p>
+      <div class="mockopts">${["half", "full"].map(sz => `<button class="mockopt" data-size="${sz}" data-paper="1">
+        <b>${sz === "half" ? "Half" : "Full"} mock on paper</b><span>~${d.sizes[sz]} questions · printed booklets + listening audio</span></button>`).join("")}</div></div>
       ${d.history.length ? `<div class="card"><h2>Past ${d.level} mocks</h2><table class="mockhist"><tr><th>Date</th>
           ${SECTIONS.map(x => `<th class="num">${x}<br><small>/${d.scoring.max[x]}</small></th>`).join("")}
           <th class="num">Total<br><small>/${SECTIONS.reduce((n, x) => n + d.scoring.max[x], 0)}</small></th><th></th></tr>
         ${d.history.map(h => { const e = examEstimate(h.sections, d.scoring);
-          return `<tr><td>${esc(h.finished_at.slice(5, 16))} <span class="muted">${h.size}</span></td>
+          return `<tr><td>${esc(h.finished_at.slice(5, 16))} <span class="muted">${h.size}${h.paper ? " 🖨" : ""}</span></td>
           ${SECTIONS.map(x => `<td class="num${e.pts[x] !== null && e.pts[x] < d.scoring.pass_section[x] ? " low" : ""}">${e.pts[x] ?? "–"}</td>`).join("")}
           <td class="num"><b>${e.total ?? "–"}</b> ${verdict(e)}</td>
           <td><button class="link" data-res="${h.id}">open</button></td></tr>`; }).join("")}</table>
@@ -884,20 +896,21 @@ function renderMock() {
           ${d.scoring.pass_total} overall and at least ${SECTIONS.map(x => `${d.scoring.pass_section[x]} in ${x}`).join(", ")}.</p></div>` : ""}`;
     m.querySelectorAll("[data-size]").forEach(b => b.onclick = async () => {
       b.disabled = true;
-      const r = await api("/api/mock/start", {size: b.dataset.size});
+      const r = await api("/api/mock/start", {size: b.dataset.size, paper: !!b.dataset.paper});
       if (r.error) toast(r.error);
       loadMock();
     });
     m.querySelectorAll("[data-res]").forEach(b => b.onclick = () => openResult(+b.dataset.res));
     return;
   }
+  if (d.mock.paper && !mk.stopping) return renderPaperMock(d);
   const done = Object.keys(d.answered).length;
   const total = d.mock.total_items;
-  const nx = mockNext(d);
+  const nx = d.mock.paper ? null : mockNext(d);
   if (nx && mk.key !== `${nx.s.id}:${nx.i}`) { mk.key = `${nx.s.id}:${nx.i}`; mk.sel = null; mk.unsure = false; }
   const head = `<div class="meta"><span class="tag">📝 ${d.mock.level} ${d.mock.size} mock</span><span>${nx && d.numbers?.[`${nx.s.id}:${nx.i}`] ? `Question ${d.numbers[`${nx.s.id}:${nx.i}`]} / ${total}` : `${done} / ~${total}`}</span>
       <button class="link" id="abandonBtn" style="margin-left:auto">stop mock</button></div>
-    <div class="meta">${mtHtml()}</div>
+    ${d.mock.paper ? "" : `<div class="meta">${mtHtml()}</div>`}
     <div class="prog"><i style="width:${Math.min(100, 100 * done / total)}%"></i></div>`;
   if (mk.stopping) {
     m.innerHTML = `<div class="card">${head}<h2>Stop this mock?</h2>
@@ -950,6 +963,77 @@ function renderMock() {
   if (listening) setupPlayer();
 }
 
+// ---- Paper mock: links to the printable booklets / listening page, and the answer sheet
+// (one row of ①②③④ per printed question number). Marks are kept in localStorage until saved.
+const MARU = ["①", "②", "③", "④"];
+const sheetKey = id => "paperSheet" + id;
+const unsureKey = id => "paperUnsure" + id;
+const sheetUnsure = p => { try { return JSON.parse(localStorage[unsureKey(p.mock.id)] || "null") || p.unsure || []; } catch (e) { return []; } };
+function sheetMarks(p) {
+  let m = null; try { m = JSON.parse(localStorage[sheetKey(p.mock.id)] || "null"); } catch (e) {}
+  return m || {...p.answered};
+}
+function renderPaperMock(d) {
+  const m = $("#main"), p = mk.paper;
+  if (!p || p.error) { m.innerHTML = `<div class="card empty">${esc(p?.error || "Loading…")}</div>`; return; }
+  const marks = sheetMarks(p), unsure = sheetUnsure(p);
+  const keys = p.booklets.flatMap(b => b.groups.flatMap(g => g.sets.flatMap(s => s.items.map((_, i) => `${s.id}:${i}`))));
+  const filled = keys.filter(k => marks[k] !== undefined && marks[k] !== null).length;
+  const status = p.ready ? `<p>✅ Everything is ready: print the booklets and start.${p.missing_sets
+      ? ` <span class="muted">(${p.missing_sets} set(s) could not be prepared; they are left out.)</span>` : ""}</p>`
+    : `<div class="empty" style="padding:10px 0"><div class="spinner"></div><div>${p.missing_sets && p.writing
+        ? `Claude is writing the last questions (${p.missing_sets} set(s) to go)…` : `Recording the listening audio (${p.missing_audio} file(s) to go)…`}</div>
+        <div class="muted" style="margin-top:6px">${esc(st.stats?.worker_note || "")}</div></div>`;
+  m.innerHTML = `<div class="card"><div class="meta"><span class="tag">🖨 ${d.mock.level} ${d.mock.size} mock on paper</span>
+      <button class="link" id="abandonBtn" style="margin-left:auto">stop mock</button></div>
+    <h2>Paper exam</h2>${status}
+    <ol style="padding-left:1.2em;margin:6px 0">
+      <li>Open the <a href="/paper" target="_blank" rel="noopener">exam page</a>: print the booklets (or save them as PDF).</li>
+      <li><b>Timing:</b> the app's timer is not used. Time each written booklet yourself with a real clock, using the minutes on its cover
+        (${p.booklets.filter(b => !b.listening).map(b => `${esc(b.title)} ${b.minutes} min`).join(", ")}).</li>
+      <li>For 聴解, play the listening section from the same page (section 2) without pausing, and mark your answers as it goes.</li>
+      <li>Then type your answers below and press “See results”.</li></ol></div>
+    <div class="card"><h2>Answer sheet <span class="muted" style="font-size:14px;font-weight:400">${filled} / ${keys.length} marked</span></h2>
+      <p class="muted" style="margin-top:0">Tap the number you chose for each question (tap again to clear). Left blank = wrong, like on the real sheet.
+        🤔 marks the ones you weren't sure about: they come back for review even if right.</p>
+      ${p.booklets.map(b => `<h3 class="sheeth">${esc(b.title)}</h3>${b.groups.map(g => `<div class="sheetgrp"><div class="sheetm">問題${g.no}</div>
+        ${g.sets.flatMap(s => s.items.map((it, i) => { const k = `${s.id}:${i}`;
+          return `<div class="sheetrow"><span class="sheetn">${b.listening ? s.numbers[i] + "番" : s.numbers[i]}</span>${it.options.map((_, o) =>
+            `<button class="bub ${marks[k] === o ? "on" : ""}" data-k="${k}" data-o="${o}" aria-label="${o + 1}">${MARU[o]}</button>`).join("")}
+            <button class="unsure small ${unsure.includes(k) ? "on" : ""}" data-u="${k}" title="Not sure: it comes back for review even if right">🤔</button></div>`; })).join("")}</div>`).join("")}`).join("")}
+      <div class="row"><button class="small" id="sheetSave">Save answers</button>
+        <button class="next" id="sheetDone">See results →</button></div></div>`;
+  m.querySelectorAll(".bub").forEach(b => b.onclick = () => {
+    const mk2 = sheetMarks(p), k = b.dataset.k, o = +b.dataset.o;
+    mk2[k] = mk2[k] === o ? null : o;
+    localStorage[sheetKey(p.mock.id)] = JSON.stringify(mk2);
+    b.parentNode.querySelectorAll(".bub").forEach(x => x.classList.toggle("on", mk2[k] === +x.dataset.o));
+    const n = keys.filter(x => mk2[x] !== undefined && mk2[x] !== null).length;
+    m.querySelector("h2 .muted").textContent = `${n} / ${keys.length} marked`;
+  });
+  m.querySelectorAll("[data-u]").forEach(b => b.onclick = () => {
+    const u = sheetUnsure(p), k = b.dataset.u, on = !u.includes(k);
+    const next = on ? [...u, k] : u.filter(x => x !== k);
+    localStorage[unsureKey(p.mock.id)] = JSON.stringify(next);
+    b.classList.toggle("on", on);
+  });
+  const save = async () => {
+    const r = await api("/api/mock/sheet", {answers: sheetMarks(p), unsure: sheetUnsure(p)});
+    if (r.error) { toast(r.error); return false; }
+    return true;
+  };
+  $("#sheetSave").onclick = async () => { if (await save()) toast("Answers saved."); };
+  $("#sheetDone").onclick = async () => {
+    const n = keys.filter(x => sheetMarks(p)[x] != null).length;
+    if (n < keys.length && !confirm(`${keys.length - n} question(s) have no answer and will count as wrong. See the results anyway?`)) return;
+    if (!(await save())) return;
+    delete localStorage[sheetKey(p.mock.id)]; delete localStorage[unsureKey(p.mock.id)];
+    finishMock();
+  };
+  $("#abandonBtn").onclick = abandonMock;
+  if (!p.ready) st.waitTimer = setTimeout(() => st.tab === "mock" && !mk.result && loadMock(), 8000);
+}
+
 function mockSelect(k) {
   if (mtPaused()) return;
   mk.sel = k;
@@ -976,6 +1060,7 @@ function abandonMock() { mk.stopping = true; renderMock(); window.scrollTo(0, 0)
 
 async function stopMock(discard) {
   const r = await api("/api/mock/abandon", {discard});
+  Object.keys(localStorage).filter(k => k.startsWith("paperSheet") || k.startsWith("paperUnsure")).forEach(k => delete localStorage[k]);
   mk.stopping = false;
   if (r.error) toast(r.error);
   else toast(discard ? "Mock discarded, as if it never happened." : "Mock stopped. Your answers were kept.");
@@ -1006,6 +1091,8 @@ function renderMockResult(r) {
   $("#main").innerHTML = `<div class="card"><div class="meta"><span class="tag">📝 ${r.level} ${r.size} mock</span><span>${esc((r.finished_at || "").slice(0, 16))}</span>
       <button class="link" id="backBtn" style="margin-left:auto">← mocks</button></div>
     <h2>Real exam estimate: ${est.total ?? "–"} / ${maxTotal} ${verdict(est)}</h2>
+    ${r.paper ? `<p><a href="/paper?id=${r.id}" target="_blank" rel="noopener">🎧 Replay the whole listening section</a>
+      <span class="muted">(as in the exam, or to reprint the booklets)</span></p>` : ""}
     ${mtState().id === mtKey(r) && mtState().total > 0 ? `<p class="muted">⏱ Time: ${mtFmt(mtState().total)} (breaks not counted)</p>` : ""}
     <div class="sec">${SECTIONS.map(x => { const v = r.sections[x], p = pctOf(v);
       return `<div class="kpi"><div class="v">${est.pts[x] ?? "–"}<small>/${sc.max[x]}</small></div><div class="l">${x}</div><div class="l">${v ? `${v.correct}/${v.total} right` : "&nbsp;"}</div>${accBar(p)}</div>`; }).join("")}</div>
@@ -1586,7 +1673,8 @@ setInterval(() => { if (QUESTION_TABS.includes(st.tab) && !document.hidden) refr
 setInterval(() => { if (!QUESTION_TABS.includes(st.tab) && st.tab !== "grammar" && !document.hidden && !document.activeElement.matches("input,select,textarea")) renderStats(); }, 10000);
 applyFuri();
 renderModes();
-loadNext();
+if (new URLSearchParams(location.search).get("tab") === "mock") { history.replaceState(null, "", "/"); goTo("mock"); }   // from the paper exam page
+else loadNext();
 </script>
 </body>
 </html>

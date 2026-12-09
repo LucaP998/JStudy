@@ -63,6 +63,9 @@ app/                    mounted read-only into the web container at /app
   server.py             HTTP server + JSON API (stdlib only)
   index.html            the whole UI: HTML, CSS and JS in one file
   levels.py             JLPT structure per level: question types, mock plans, pass marks, scope text
+  paper.py              paper mocks: booklets, time limits, instruction lines, listening playlist, furigana rule
+  paper.html            the printable exam page (/paper) and the listening player
+  kanji_levels.json     kanji per JLPT level ({"N5": "日一…", …}, each kanji at its lowest level)
   store.py              DB connection, schema upgrades, settings (shared with the worker)
   anki.py               optional, read-only Anki integration (ANKI_COLLECTION); off when unset
   schema.sql            SQLite schema
@@ -79,7 +82,7 @@ data/                   (git-ignored) jstudy.db + audio/
 docs/                   this file
 ```
 
-`app/levels.py` and `app/store.py` are imported by **both** the server and the worker. The worker adds
+`app/levels.py`, `app/paper.py` and `app/store.py` are imported by **both** the server and the worker. The worker adds
 `app/` to `sys.path` for that.
 
 ---
@@ -165,6 +168,7 @@ The `data` payload:
 
 - `plan` is a JSON list of slots in exam order: `{category, subtype, count, items, set_ids}`.
 - `status` is `active`, `done` or `abandoned`.
+- `paper` is 1 for a paper mock (printed, answers typed in afterwards; see "Paper mocks").
 - While a mock is active, its sets have status `mock` so normal study can't show them. They go back to
   `ready` when it ends.
 
@@ -248,7 +252,9 @@ A `ThreadingHTTPServer` with one `Handler` class:
 | `GET /api/profile`, `POST /api/profile` | *About you* text (max 4000 characters) |
 | `GET /api/settings`, `POST /api/settings` | Preferences. Validation errors return 400 with a readable message |
 | `GET /api/mock` | The active mock (filled from unseen sets as they arrive), or the history |
-| `POST /api/mock/start` | `{size: half or full}` |
+| `POST /api/mock/start` | `{size: half or full, paper: true/false}` |
+| `GET /api/mock/paper?furi=exam\|all\|none&break=0\|1[&id=]` | The running paper mock, or with `id` a finished one (replay its listening or reprint it; nothing is assembled): `booklets` (title, minutes, 問題 `groups` with instruction lines and the printed question `numbers`), the listening `playlist`, `answered`, and `missing_sets`, `writing`, `missing_audio`, `ready` |
+| `POST /api/mock/sheet` | `{answers: {"set_id:item": option or null}}`: the answer sheet of the running paper mock. Replaces earlier sheet answers; blanks aren't stored (they count as wrong) |
 | `POST /api/mock/finish`, `/api/mock/abandon` | End it. `abandon` with `{discard: true}` deletes it and its answers |
 | `POST /api/mock/delete` | `{id}`: delete a finished mock |
 | `GET /api/mock/result?id=` | Scores per section and slot, plus the mistakes to review |
@@ -290,6 +296,45 @@ A `ThreadingHTTPServer` with one `Handler` class:
    estimated real-exam score and 合格/不合格 (`examEstimate`).
 7. `item_numbers` numbers every question in exam order (Q1, Q2…). Unwritten sets keep their places, so the
    numbers shown during the mock and on the results page match.
+
+### Paper mocks (`app/paper.py`, `app/paper.html`)
+
+A paper mock is a normal mock (`mocks.paper = 1`, same plan, `assemble` and scoring) that is printed
+instead of answered on screen.
+
+1. `paper_view` builds the booklets of the real exam (`paper.BOOKLETS`: N5–N3 three, N2/N1 two), each with
+   its official minutes (a half mock gets the same share of time as of questions, `booklet_minutes`).
+   Every slot is a 問題 with its printed instruction line (`INSTRUCTIONS`, simpler kana wording for N5/N4
+   in `INSTRUCTIONS_EASY`). Written question numbers run on through a booklet; listening numbers restart
+   in every 問題 (1番, 2番…).
+2. Furigana: `furi=exam` keeps a reading only on words with a kanji above the level (`exam_furigana`, using
+   `kanji_levels.json`), which is the rule of the real papers. `all` keeps them all; `none` is dropped by
+   the page.
+3. The listening section is a `playlist` of steps: `say` (a narrator line, recorded by the worker as
+   `paper-<sha1 of CLIP_VERSION, level, text>.mp3`, slower than the conversations: `NARRATOR_RATE`), `sound` (`paper-chime.mp3` before each 問題, `paper-break.mp3` for the optional
+   break), `audio` (a set's own mp3), `wait` (silence: `ANSWER_PAUSE`, `READING_PAUSE` for ポイント理解,
+   whose question is read first) and `mark` (label on screen). The page plays it in one `<audio>` element
+   (phones only let audio started by a tap keep playing) with timers for the silences, and asks for a
+   screen wake lock where the browser allows it. The pause lengths are estimates.
+4. The worker's `make_paper_audio` (every pass, for the running paper mock and the latest finished ones, whose
+   listening can be replayed from the results page via `/paper?id=`) records the narrator lines
+   the playlist needs and makes the chime and break music with `tone_frames` (generated, no files to license).
+5. Printing (`renderPaper`): the chosen booklets (cover + questions), then optionally one 解答用紙 per
+   booklet (`answerSheet`: name boxes, notes with marking examples, a row of ovals per question grouped by
+   問題). The booklets exist in the page only for printing (hidden on screen). The page lays out every
+   printed page itself (`layoutPages`, `.pg` boxes of a fixed content height, `PAGE_MM`), so the printer's
+   page breaks are exactly ours and the page count is exact. Rules follow the real papers: a 問題 is a list
+   of pieces that are never cut (one question, or a passage with its questions; the 問題 header belongs to
+   the first piece), reading 問題 and every listening 問題 start a new page, the listening メモ fills the
+   page. A piece taller than a page is split (passage, then each question); a part still too tall, and an
+   answer sheet that doesn't fit, are shrunk with `zoom`. With "double-sided", a blank page (`.padpage`)
+   follows each part with an odd number of pages except the last (browsers ignore `break-before: right`).
+6. `ready` = no sets still being written (sets that couldn't be written are left out) and every audio file
+   present. The page prints with the browser (A4 `@page` CSS); nothing is rendered on the server.
+7. A paper mock can wait printed for days, so `one_pass` treats it as a running mock (no automatic
+   top-ups) only while its sets are still being written.
+8. The answer sheet (Mock exam page, `renderPaperMock`) keeps marks and 🤔 unsure flags in `localStorage` until saved, then
+   `POST /api/mock/sheet` and the normal finish → results.
 
 ### Cram sessions
 
@@ -365,6 +410,10 @@ It is put together from these parts, in order:
 2. `levels.SCOPE[level]`: vocabulary and kanji size, and typical grammar for the level.
 3. `CATEGORY_RULES[category]`: the format of that category. For example, the sentence-ordering
    "one order only" rule lives here.
+   For N2/N1, `UPPER_RULES` adds a text-style rule for reading (published-essay register, abstract
+   themes, （注） notes for words above the level) and an option-design rule for grammar (classic,
+   near-miss and clause/keigo-direction items, roughly evenly). They came from comparing JStudy's N2 sets
+   with a prep book's practice tests: same lengths and formats, but plainer texts and easier options.
 4. `levels.subtype_lines`: each subtype with its share of the real exam and a format description.
 5. *About the student*: `meta.learner_profile`, if set.
 6. The student's recent mistakes in this category (`recent_mistakes`): at most 8 distinct targets.
@@ -635,7 +684,8 @@ new subtype. Restart both.
 | `app/server.py` | `docker restart jstudy-web` |
 | `worker/worker.py` | `systemctl --user restart jstudy-worker` |
 | `worker/prompt.md` | Nothing: it's read on every batch |
-| `app/store.py`, `app/levels.py`, `app/schema.sql` | Restart **both** |
+| `app/paper.html` | Nothing: read from disk on every request |
+| `app/store.py`, `app/levels.py`, `app/paper.py`, `app/schema.sql` | Restart **both** |
 | `.env`, `compose.yaml` | `docker compose up -d` and restart the worker |
 
 ### Logs

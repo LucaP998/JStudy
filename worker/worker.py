@@ -35,6 +35,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import math
 import wave
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -43,6 +44,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "app"))
 import levels  # noqa: E402
+import paper   # noqa: E402
 import store   # noqa: E402
 
 
@@ -148,11 +150,46 @@ the question as the narrator says it (for 即時応答: 「[最|もっと]もよ
 Subtypes (exact name as the subtype field):""",
 }
 
+# Extra rules for N2/N1, where the real papers are harder than plain everyday Japanese. Found by comparing
+# JStudy's N2 sets with a commercial prep book's practice tests (2026-12-09): lengths and formats matched,
+# but JStudy's essays were plain everyday texts and its grammar options four unrelated forms. Aim: the
+# real exam (prep books run a little harder still).
+UPPER_LEVELS = ("N2", "N1")
+UPPER_RULES = {
+    "reading": """# Text style at this level (important)
+Medium and long texts (内容理解（中文）, 内容理解（長文）, 主張理解（長文）, 統合理解) read like excerpts from
+published Japanese essays, critiques and newspaper columns (評論・随筆・コラム), as the real papers use: an
+author developing an argument about an abstract or social theme (how people relate to each other, work,
+language, technology, education, culture, the way society judges things), not a diary-like anecdote with a
+moral at the end. Written register (だ・である), many Sino-Japanese words (漢語) and abstract nouns of the
+level, some longer sentences with embedded clauses, a line of reasoning the student must follow
+(claim, contrast, concession, conclusion). A personal episode may open the text but serves the argument.
+Words clearly above the level that the text needs: mark them （注1）（注2） in the text and explain them
+under it, separated by a line, e.g. 「（注1）[一概|いちがい]に：…」. At most 3 notes per text. You may end a long text
+with an invented source line in parentheses (author, book title) like the real papers, never a real author.
+Questions ask about the author's reasoning: why the author says something, what a 【 】-marked phrase
+means in context, what the author thinks; wrong options repeat words of the text with a twisted meaning,
+state a common-sense view the author doesn't hold, or overgeneralise. Short texts (notices, emails, memos)
+and 情報検索 keep their practical forms.""",
+    "grammar": """# Option design at this level (important)
+Mix three kinds of items, roughly evenly:
+1. Four different grammar forms, only one fits (the classic kind).
+2. Near-miss options: variants of the same form or family that differ in one element, so the student must
+   know the exact shape and nuance, e.g. 〜ないことには / 〜ないことはない / 〜ないものでもない / 〜ないではいられない,
+   or the same expression with the particle or conjugation changed. Only one is correct here.
+3. Whole-phrase options where the student picks the clause that fits a grammar point already in the
+   sentence (e.g. the sentence has 〜からには and the options are four continuations, only one natural with
+   it), or keigo items whose options combine 尊敬語/謙譲語 with a second element, so the direction (who does
+   what for whom) decides the answer.
+Every option must be real, grammatical Japanese on its own; only the fit with this sentence decides.""",
+}
+
 # Passages (reading, text grammar). Each Claude call starts fresh and drifts back to the same few
 # stories ("I stopped looking at my phone", "a kind stranger showed me the way"), so every set gets
 # a topic area and a kind of text picked here at random, like the variety of real JLPT papers.
 PASSAGE_CATEGORIES = ("reading", "textgrammar")
 RECENT_PASSAGES = 15                      # recent passages shown to Claude as "don't write these again"
+RECENT_SEEN = 30                          # + passages/conversations the student answered lately, any level
 TOPICS = [
     "animals or pets", "plants, trees or gardening", "weather, seasons or climate", "the human body or sleep",
     "food, cooking or eating habits", "a traditional Japanese custom or festival", "language or words",
@@ -607,18 +644,22 @@ def variety_briefs(conn, level, category, n):
              "a kind stranger helping someone who is lost, \"I stopped looking at my smartphone and noticed the "
              "world\", paper vs digital, \"I started a new hobby last year\". Vary names of people, towns, shops and "
              "organisations too (not always the same みどり市, さくら区 or 田中さん).")
+    # The latest sets of this level and category, plus the texts the student has answered lately at ANY
+    # level and in any passage category (a story they met at N3 must not come back at N2).
+    rows = conn.execute("SELECT id, target, data FROM sets WHERE level = ? AND category = ? ORDER BY id DESC LIMIT ?",
+                        (level, category, RECENT_PASSAGES)).fetchall()
+    marks = ",".join("?" * len(VARIED_CATEGORIES))
+    rows += conn.execute(f"""SELECT s.id, s.target, s.data FROM sets s WHERE s.category IN ({marks})
+                             AND s.id IN (SELECT set_id FROM answers ORDER BY id DESC LIMIT 400)
+                             ORDER BY s.id DESC LIMIT ?""", (*VARIED_CATEGORIES, RECENT_SEEN)).fetchall()
     recent = []
-    for r in conn.execute("SELECT target, data FROM sets WHERE level = ? AND category = ? ORDER BY id DESC LIMIT ?",
-                          (level, category, RECENT_PASSAGES)):
+    for r in {r["id"]: r for r in rows}.values():
         d = json.loads(r["data"])
-        if category == "listening":
-            text = " / ".join(l["text"] for l in d.get("script") or [] if l.get("speaker") != "N")
-        else:
-            text = d.get("passage") or ""
+        text = d.get("passage") or " / ".join(l["text"] for l in d.get("script") or [] if l.get("speaker") != "N")
         recent.append(f"- {r['target']}: {plain(text).replace(chr(10), ' ')[:90]}…")
     if recent:
-        out += (f"\n\n# Recent {'conversations' if category == 'listening' else 'passages'} (do NOT write another "
-                "one with a similar story, situation, theme or conclusion)\n" + "\n".join(recent))
+        out += ("\n\n# Texts the student has already met or that exist already (do NOT write another one with a "
+                "similar story, situation, theme, object or conclusion)\n" + "\n".join(recent))
     return out
 
 
@@ -681,6 +722,8 @@ def build_prompt(conn, level, category, n, focus, cram_id=None, points=None):
     parts = [(HERE / "prompt.md").read_text().replace("{LEVEL}", level),
              "# Level\n" + levels.SCOPE[level],
              CATEGORY_RULES[category] + "\n" + levels.subtype_lines(level, category)]
+    if level in UPPER_LEVELS and category in UPPER_RULES:
+        parts.append(UPPER_RULES[category])
     profile = (get_meta(conn, "learner_profile") or "").strip()
     if profile:
         parts.append("# About the student (written by the student; adapt to it, but every question must "
@@ -728,14 +771,24 @@ def valid_set(category, s):
     return True
 
 
+LABEL = re.compile(r"^\s*([①②③④⑤⑥⑦⑧⑨])")
+SPOKEN_OPTIONS = ("即時応答", "概要理解")      # subtypes whose options are only heard, never printed
+
+
 def shuffle_options(s):
-    """LLMs favour some answer positions; shuffle so the key is uniform."""
+    """LLMs favour some answer positions; shuffle so the key is uniform. Options that carry their own
+    labels (①…④, e.g. entries of an information sheet) are put in label order instead, as on real
+    papers: a shuffled 「1 ④…」 is confusing."""
     for it in s["items"]:
         order = list(range(len(it["options"])))
-        random.shuffle(order)
+        labels = [LABEL.match(o) for o in it["options"]]
+        if all(labels) and len({m[1] for m in labels}) == len(labels):
+            order.sort(key=lambda i: labels[i][1])
+        else:
+            random.shuffle(order)
         it["answer"] = order.index(it["answer"])
         it["options"] = [it["options"][i] for i in order]
-        if s.get("subtype") == "即時応答":
+        if s.get("subtype") in SPOKEN_OPTIONS:
             it["audio_options"] = True
     return s
 
@@ -1046,6 +1099,98 @@ def make_pending_audio(conn):
     set_meta(conn, "engine_used", datetime.now().strftime(TIME_FMT))
 
 
+# ------------------------------------------------------------- paper mocks
+
+def write_mp3(name, frames, params):
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as w:
+        w.setparams(params)
+        w.writeframes(frames)
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "wav", "-i", "pipe:0",
+                    "-ac", "1", "-b:a", "64k", str(AUDIO_DIR / name)],
+                   input=wav.getvalue(), check=True, timeout=120)
+
+
+def tone_frames(notes, rate=24000, length=None):
+    """16-bit mono samples of soft bell-like notes: [(start s, frequency, duration s, volume)]."""
+    end = length or max(t + d for t, _, d, _ in notes)
+    buf = [0.0] * int(end * rate)
+    for start, freq, dur, vol in notes:
+        i0 = int(start * rate)
+        for k in range(min(int(dur * rate), len(buf) - i0)):
+            t = k / rate
+            env = math.exp(-3.2 * t / dur) * min(1.0, t / 0.01)
+            buf[i0 + k] += vol * env * (math.sin(2 * math.pi * freq * t) + 0.25 * math.sin(4 * math.pi * freq * t))
+    return b"".join(int(max(-1, min(1, v)) * 32000).to_bytes(2, "little", signed=True) for v in buf)
+
+
+def make_sounds():
+    """The chime that opens each 問題 and the music of the optional break (made here, no files to license)."""
+    params = (1, 2, 24000, 0, "NONE", "not compressed")
+    if not (AUDIO_DIR / paper.SOUNDS["chime"]).is_file():
+        write_mp3(paper.SOUNDS["chime"], tone_frames([(0, 659.3, 1.0, 0.35), (0.45, 523.3, 1.6, 0.35)]), params)
+    if not (AUDIO_DIR / paper.SOUNDS["break"]).is_file():
+        scale = [523.3, 587.3, 659.3, 784.0, 880.0, 1046.5]           # C major pentatonic
+        rnd = random.Random(7)
+        phrase = [rnd.choice(scale) for _ in range(16)]
+        notes = []
+        for bar in range(int(paper.BREAK_SECONDS / 8)):
+            for k, f in enumerate(phrase):
+                notes.append((bar * 8 + k * 0.5, f, 1.2, 0.12))
+            notes.append((bar * 8, 261.6, 4.0, 0.08))
+            notes.append((bar * 8 + 4, 196.0, 4.0, 0.08))
+        write_mp3(paper.SOUNDS["break"], tone_frames(notes, length=paper.BREAK_SECONDS), params)
+
+
+def paper_lines(conn, mock):
+    """The narrator lines a paper mock's listening playlist needs (break lines included)."""
+    groups = []
+    for slot in json.loads(mock["plan"]):
+        if slot["category"] != "listening" or not slot["set_ids"]:
+            continue
+        sets, n = [], 0
+        for sid in slot["set_ids"]:
+            r = conn.execute("SELECT data FROM sets WHERE id = ?", (sid,)).fetchone()
+            if r:
+                d = json.loads(r["data"])
+                sets.append({**d, "id": sid, "audio": None, "numbers": list(range(n + 1, n + 1 + len(d["items"])))})
+                n += len(d["items"])
+        groups.append({"no": len(groups) + 1, "subtype": slot["subtype"], "sets": sets})
+    return paper.narrator_lines(paper.playlist(mock["level"], groups, take_break=True))
+
+
+def make_paper_audio(conn):
+    """Record the narrator lines the listening section of a paper mock needs: the running one, and the
+    latest finished ones (their listening can be replayed from the results page)."""
+    mocks = conn.execute("""SELECT * FROM mocks WHERE paper = 1 AND status IN ('active', 'done')
+                            ORDER BY status = 'active' DESC, id DESC LIMIT 4""").fetchall()
+    todo = []
+    for mock in mocks:
+        todo += [(t, mock["level"]) for t in paper_lines(conn, mock)
+                 if not (AUDIO_DIR / paper.clip_name(t, mock["level"])).is_file()]
+    todo = list(dict.fromkeys(todo))
+    if not mocks:
+        return
+    make_sounds()
+    if not todo:
+        return
+    ensure_engine(conn)
+    for k, (text, level) in enumerate(todo):
+        set_meta(conn, "worker_note", f"Recording the paper exam's narrator lines ({len(todo) - k} left)…")
+        try:
+            q = audio_query(text, NARRATOR)
+            natural = speech_rate([q])
+            q["speedScale"] = min(1.2, max(0.6, paper.NARRATOR_RATE.get(level, 5.8) / natural)) if natural else 1.0
+            p, f = synth(q, NARRATOR)
+            write_mp3(paper.clip_name(text, level), f, p)
+        except Exception as exc:
+            log(f"narrator line failed ({text[:20]}…): {exc}")
+            break
+    log(f"paper mocks: {len(todo)} narrator line(s) recorded")
+    set_meta(conn, "engine_used", datetime.now().strftime(TIME_FMT))
+
+
 def reachable_sets(conn):
     """Ids of the listening sets the app can still show: not answered yet, able to come back as a
     review (missed and not dropped), or part of a mock or cram (their results pages play the audio)."""
@@ -1112,7 +1257,9 @@ def one_pass(conn):
     level = store.current_level(conn)      # None until the student picks a level in the app
     # During a mock exam only its questions (and explicit requests) are written: reserving
     # sets for the mock empties the normal pool, and refilling it can wait until the mock ends.
-    in_mock = conn.execute("SELECT 1 FROM mocks WHERE status = 'active'").fetchone() is not None
+    # A paper mock can wait printed for days: once its sets are all written, normal top-ups go on.
+    in_mock = conn.execute("""SELECT 1 FROM mocks WHERE status = 'active' AND (paper = 0 OR EXISTS
+                              (SELECT 1 FROM jobs WHERE origin = 'mock' AND status IN ('pending', 'running')))""").fetchone() is not None
     settings = store.get_settings(conn)
     if level and (studying(conn) or settings["schedule"] == "always"):
         plan = top_up_plan(conn, level, settings)
@@ -1133,6 +1280,7 @@ def one_pass(conn):
     if job:
         run_job(conn, job)
     make_pending_audio(conn)
+    make_paper_audio(conn)
     if not job:
         rerecord_audio(conn)
     maybe_stop_engine(conn)

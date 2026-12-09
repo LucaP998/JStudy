@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JStudy · Paper mock exam</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root { --ink: #111; --muted: #666; --line: #bbb; --accent: #2f5bd3; --bg: #e9e7e1; --warn: #fff4d6; --warn-line: #e0b84a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.6 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif; }
+button, select { font: inherit; }
+.ui { max-width: 860px; margin: 0 auto; padding: 16px; }
+.ui h1 { font-size: 20px; margin: 4px 0 12px; }
+.panel { background: #fff; border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; box-shadow: 0 1px 3px #0001; }
+.panel h2 { font-size: 16px; margin: 0 0 8px; }
+.timer { background: var(--warn); border: 2px solid var(--warn-line); }
+.timer table { border-collapse: collapse; margin: 8px 0; }
+.timer td { padding: 2px 14px 2px 0; vertical-align: top; }
+.timer td:first-child { white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
+.btn { border: 0; background: var(--accent); color: #fff; border-radius: 999px; padding: 9px 18px; cursor: pointer; }
+.btn.ghost { background: #eee; color: var(--ink); }
+.btn:disabled { background: #d6d6d6; color: #777; cursor: not-allowed; }
+.pages { background: #f3f6ff; border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.measure { position: absolute; left: -9999px; top: 0; width: 182mm; visibility: hidden; }
+.measure .sheet { padding: 0; width: auto; margin: 0; box-shadow: none; }
+.muted { color: var(--muted); }
+a { color: var(--accent); }
+label { cursor: pointer; }
+.spinner { width: 22px; height: 22px; border: 3px solid #ddd; border-top-color: var(--accent); border-radius: 50%;
+  animation: spin 1s linear infinite; display: inline-block; vertical-align: middle; margin-right: 8px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- the paper (screen preview: white A4-ish sheets) ---- */
+.paper { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
+  font-size: 11.5pt; line-height: 1.9; }
+.sheet { background: #fff; width: 210mm; max-width: 100%; margin: 0 auto 18px; padding: 16mm 16mm;
+  box-shadow: 0 2px 8px #0002; }
+.cover { min-height: 270mm; display: flex; flex-direction: column; }
+.cover .lv { font-size: 34pt; font-weight: 700; text-align: center; margin-top: 24mm; letter-spacing: .1em; }
+.cover .bt { font-size: 18pt; text-align: center; margin: 6mm 0 2mm; }
+.cover .min { font-size: 14pt; text-align: center; margin-bottom: 14mm; }
+.cover h3 { font-size: 12pt; margin: 0 0 2mm; }
+.cover ol { margin: 0; padding-left: 1.4em; font-size: 10.5pt; line-height: 1.7; }
+.cover ol li { margin-bottom: 1.5mm; }
+.cover .en { display: block; font-family: system-ui, sans-serif; font-size: 9pt; color: #333; }
+.cover .clock { border: 2px solid #000; padding: 3mm 4mm; margin: 6mm 0; font-size: 11pt; }
+.cover .clock b { font-size: 13pt; }
+.cover .clock .en { margin-top: 2mm; } .cover .clock .en b { font-size: inherit; }
+.cover .reg { margin-top: auto; border-collapse: collapse; width: 100%; font-size: 10pt; }
+.cover .reg td { border: 1px solid #000; padding: 3mm; height: 13mm; }
+.cover .reg td:first-child { width: 42%; }
+.mondai { margin: 0 0 4mm; display: flex; gap: 3mm; align-items: baseline; break-after: avoid; }
+.mondai b { border: 1.5px solid #000; padding: 0 2.5mm; white-space: nowrap; font-size: 12pt; }
+.group { margin-bottom: 8mm; }
+.q { margin: 0 0 5mm 0; break-inside: avoid; }
+.qn { display: inline-block; min-width: 7mm; border: 1px solid #000; text-align: center; line-height: 1.5;
+  margin-right: 2.5mm; font-family: system-ui, sans-serif; font-size: 10pt; padding: 0 1mm; }
+.opts { display: grid; gap: 0 6mm; margin: 1mm 0 0 10mm; }
+.opts.c4 { grid-template-columns: repeat(4, 1fr); }
+.opts.c2 { grid-template-columns: repeat(2, 1fr); }
+.opts.c1 { grid-template-columns: 1fr; }
+.opts span i { font-style: normal; margin-right: 2mm; }
+.passage { white-space: pre-wrap; margin: 2mm 0 5mm; }
+.passage.box { border: 1px solid #000; padding: 3mm 4mm; }
+.plabel { margin: 4mm 0 1mm; }
+.u { text-decoration: underline; text-underline-offset: 3px; }
+.blank { display: inline-block; border: 1px solid #000; min-width: 9mm; text-align: center; line-height: 1.3;
+  margin: 0 1mm; font-family: system-ui, sans-serif; font-size: 10pt; }
+.memo { border-top: 1px dashed #888; text-align: center; color: #555; margin: 3mm 0 0; padding-top: 1mm; height: 215mm; }
+.memo.small { height: 30mm; }
+.unit { display: flow-root; } .unit.gend { margin-bottom: 8mm; }
+.pg { display: flow-root; }
+.ban { margin: 0 0 1mm; }
+ruby rt { font-size: 50%; }
+.bnext { break-before: page; }
+.ans { font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 9pt; line-height: 1.4; }
+.ahead { display: flex; align-items: center; gap: 6mm; border-bottom: 2px solid #000; padding-bottom: 2mm; margin-bottom: 3mm; }
+.alv { font-size: 26pt; font-weight: 700; border: 2px solid #000; padding: 0 3mm; }
+.atitle { font-size: 15pt; font-weight: 700; letter-spacing: .2em; } .abook { font-size: 11pt; }
+.areg { border-collapse: collapse; width: 100%; margin-bottom: 3mm; }
+.areg td { border: 1px solid #000; padding: 1.5mm 2mm; height: 11mm; } .areg td:first-child { width: 38%; }
+.areg small, .amark small { font-size: 7pt; color: #333; }
+.acells { display: flex; gap: 0; padding: 0 !important; } .acells i { flex: 1; border-right: 1px solid #000; height: 11mm; }
+.acells i:last-child { border-right: 0; }
+.anotes { border: 1px solid #000; padding: 2mm 3mm; margin-bottom: 4mm; font-size: 8.5pt; }
+.anotes ol { margin: 1mm 0 0; padding-left: 1.3em; } .anotes .en { display: block; font-size: 7.5pt; color: #333; }
+.amark { border-collapse: collapse; margin-top: 1mm; } .amark td { border: 1px solid #000; padding: 1mm 3mm; text-align: center; }
+.acols { column-count: 3; column-gap: 6mm; } .acols.two { column-count: 2; }
+.ag { break-inside: avoid; border: 1px solid #000; margin-bottom: 4mm; }
+.agh { background: #000; color: #fff; text-align: center; font-weight: 700; padding: .5mm 0; letter-spacing: .1em;
+  print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.ar { display: flex; align-items: center; gap: 1.6mm; padding: .9mm 2mm; border-top: 1px solid #999; }
+.an { width: 7mm; text-align: center; font-weight: 700; }
+.ov { display: inline-flex; align-items: center; justify-content: center; width: 7mm; height: 4.2mm; border: 1px solid #000;
+  border-radius: 50%; font-size: 7pt; line-height: 1; }
+.ov.fill { background: #000; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.ov.bad { font-size: 8pt; } .ov.half { background: linear-gradient(90deg, #000 50%, transparent 50%); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.ov.dot { background: radial-gradient(circle, #000 25%, transparent 30%); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.ov.thin { border-width: .5px; } .ov.ring { box-shadow: inset 0 0 0 1.2px #000; }
+
+/* ---- listening player ---- */
+.player .now { font-size: 26px; font-weight: 700; margin: 10px 0 4px; min-height: 1.4em; }
+.bar { height: 8px; background: #eee; border-radius: 4px; overflow: hidden; margin: 10px 0; }
+.bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+.big { font-size: 18px; padding: 12px 26px; }
+
+@media screen { #paper { display: none; } }   /* the booklets only exist for printing */
+@media print {
+  @page { size: A4; margin: 14mm 14mm 16mm; }
+  body { background: #fff; }
+  .ui { display: none !important; }
+  .sheet { box-shadow: none; margin: 0; padding: 0; width: auto; }
+  .sheet + .sheet, .pg + .pg { break-before: page; }
+  .pg { height: 266mm; overflow: hidden; }
+  .ans { height: 266mm; overflow: hidden; }
+  .cover { min-height: 262mm; }
+  .noprint { display: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="ui" id="ui"></div>
+<div class="paper" id="paper"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+const KANJI = "\\u4e00-\\u9fff々〆ヶ";
+const fixRuby = s => s.replace(new RegExp(`([${KANJI}]+)\\[\\|?([ぁ-ゖー]+)\\]`, "g"), "[$1|$2]").replace(/\[\|[^\]]*\]/g, "");
+let opt = {furi: localStorage.paperFuri || "exam", brk: localStorage.paperBreak === "1",
+           sheets: localStorage.paperSheets !== "0", duplex: localStorage.paperDuplex === "1"};
+let P = null;                // /api/mock/paper
+const jp = s => {
+  let h = esc(fixRuby(String(s ?? "")));
+  h = opt.furi === "none" ? h.replace(/\[([^|\]]+)\|([^\]]+)\]/g, "$1")
+                          : h.replace(/\[([^|\]]+)\|([^\]]+)\]/g, "<ruby>$1<rt>$2</rt></ruby>");
+  return h.replace(/【([^】]*)】/g, '<span class="u">$1</span>').replace(/\*\*([^*]+)\*\*/g, "$1");
+};
+const PAGE_MM = 262;     // content height of a printed page we fill (A4 297 − 30 mm margins = 267, minus a safety gap)
+const DONE_ID = new URLSearchParams(location.search).get("id");   // a finished paper mock, opened from its results
+const ZEN = n => String(n).replace(/\d/g, d => "０１２３４５６７８９"[d]);
+const plainLen = s => String(s ?? "").replace(/\[([^|\]]+)\|[^\]]+\]/g, "$1").length;
+
+async function load() {
+  const r = await fetch(`/api/mock/paper?furi=${opt.furi}&break=${opt.brk ? 1 : 0}${DONE_ID ? `&id=${DONE_ID}` : ""}`);
+  P = await r.json();
+  render();
+  if (P && !P.error && !P.ready) setTimeout(load, 8000);
+}
+
+// ------------------------------------------------------------------ controls
+function render() {
+  const ui = $("#ui");
+  if (!P || P.error) {
+    ui.innerHTML = `<div class="panel"><h2>No paper mock is running</h2>
+      <p>Start one from JStudy's <a href="/?tab=mock">Mock exam</a> page (choose “On paper”).</p></div>`;
+    $("#paper").innerHTML = "";
+    return;
+  }
+  const lv = P.mock.level, written = P.booklets.filter(b => !b.listening), lis = P.booklets.find(b => b.listening);
+  const waiting = !P.ready ? `<div class="panel"><span class="spinner"></span>
+      ${P.missing_sets && P.writing ? `Claude is writing the last questions (${P.missing_sets} set(s) to go)…`
+        : `Recording the listening audio (${P.missing_audio} file(s) to go)…`}
+      <div class="muted">You can already look at the booklets below; print once everything is ready. This page updates on its own.</div></div>`
+    : P.missing_sets ? `<div class="panel muted">${P.missing_sets} set(s) could not be prepared; they are left out of the paper.</div>` : "";
+  ui.innerHTML = `<div class="row" style="margin:0"><a href="/?tab=mock">← back to JStudy</a></div>
+    <h1>${lv} ${P.mock.size} mock · on paper${P.mock.status === "done" ? " (finished)" : ""}</h1>
+    ${P.mock.status === "done" ? `<div class="panel">This mock is finished and scored. You can replay its listening section below
+      (each question's audio and transcript are also on its results page), or reprint the booklets.</div>` : ""}
+    <div class="panel timer"${P.mock.status === "done" ? " hidden" : ""}><h2>⏱ Timing: keep time yourself</h2>
+      <p style="margin:0">The app's mock timer is <b>not used</b> for a paper exam. Time each booklet with a real clock,
+        a kitchen timer or your phone's timer, using these limits (also printed on each cover):</p>
+      <table>${written.map(b => `<tr><td>${esc(b.title)}</td><td><b>${b.minutes} min</b></td></tr>`).join("")}
+        ${lis ? `<tr><td>聴解</td><td><b>as long as the audio</b> (no timer: play it from the listening section below and answer as it goes)</td></tr>` : ""}</table>
+      <p style="margin:0">When the time is up, stop writing, even mid-question, like on the real day. Take a short break between booklets if you like.
+        Afterwards, type your answers into the answer sheet in JStudy (Mock exam page) to get your score.</p></div>
+    ${waiting}
+    <div id="printui"></div><div id="listenui"></div>`;
+  renderPrintUi();
+  renderListenUi();
+}
+
+function renderPrintUi() {
+  const v = $("#printui");
+  const chosen = JSON.parse(localStorage.paperBooklets || "null");
+  v.innerHTML = `<div class="panel"><h2>1. Print the booklets</h2>
+      <div class="row"><span>Furigana:</span>
+        ${[["exam", "exam style", "only on words with kanji above " + P.mock.level + ", like the real paper"],
+           ["all", "all", "on every kanji word"], ["none", "none", "no readings at all"]].map(([k, l, t]) =>
+          `<label title="${t}"><input type="radio" name="furi" value="${k}" ${opt.furi === k ? "checked" : ""}> ${l}</label>`).join("")}</div>
+      <p class="muted" style="margin:0 0 6px">Exam style: the real JLPT gives readings to words that use kanji above the level.
+        The words being tested (漢字読み, 表記) never get readings.</p>
+      <div class="row"><span>Print:</span>${P.booklets.map((b, i) => `<label><input type="checkbox" data-b="${i}"
+        ${!chosen || chosen.includes(i) ? "checked" : ""}> ${esc(b.title)}</label>`).join("")}
+        <label><input type="checkbox" id="optSheets" ${opt.sheets ? "checked" : ""}> 解答用紙 (answer sheets)</label></div>
+      <div class="row"><label><input type="checkbox" id="optDuplex" ${opt.duplex ? "checked" : ""}> I'm printing double-sided</label>
+        <span class="muted">adds blank pages so every booklet and answer sheet starts on a front page</span></div>
+      <div class="pages" id="pages"></div>
+      <div class="row"><button class="btn" id="printBtn" ${P.ready ? "" : "disabled"}>${P.ready ? "🖨 Print / save as PDF" : "⏳ Not ready yet: still being prepared (see above)"}</button>
+        <span class="muted">Opens your browser's print dialog, with a preview: pick your printer, or “Save as PDF”
+          to keep a file. Choose A4 and 100% scale; for double-sided, pick “Two-sided” there too.</span></div></div>`;
+  v.querySelectorAll("[name=furi]").forEach(r => r.onchange = () => { opt.furi = localStorage.paperFuri = r.value; load(); });
+  $("#optSheets").onchange = e => { opt.sheets = e.target.checked; localStorage.paperSheets = opt.sheets ? "1" : "0"; renderPaper(); };
+  $("#optDuplex").onchange = e => { opt.duplex = e.target.checked; localStorage.paperDuplex = opt.duplex ? "1" : "0"; renderPaper(); };
+  v.querySelectorAll("[data-b]").forEach(c => c.onchange = () => {
+    localStorage.paperBooklets = JSON.stringify([...v.querySelectorAll("[data-b]:checked")].map(x => +x.dataset.b));
+    renderPaper();
+  });
+  $("#printBtn").onclick = () => window.print();
+  renderPaper();
+}
+
+// ------------------------------------------------------------------ the booklets
+function cover(b) {
+  const lv = P.mock.level;
+  const clock = b.listening
+    ? `<b>聴解：時計は要りません。</b>JStudyの試験ページで音声を流し、止めずに最後まで聞きながら答えてください。
+       <span class="en"><b>Listening:</b> no clock needed. Play the audio from JStudy's paper exam page without pausing it and answer as it goes.</span>`
+    : `<b>試験時間：${ZEN(b.minutes)}分</b>　この問題用紙を開けたら、時計かタイマーで時間を計り始めてください。JStudyのタイマーは使いません。
+       時間になったら、書くのをやめてください。
+       <span class="en"><b>Time limit: ${b.minutes} minutes.</b> Start a real clock or timer when you open this booklet. JStudy's timer is not used.
+       When it rings, stop writing.</span>`;
+  return `<div class="sheet cover"><div class="lv">${lv}</div><div class="bt">${esc(b.title)}</div>
+    <div class="min">（${ZEN(b.minutes)}分）</div>
+    <h3>注　意<span class="en" style="display:inline;margin-left:3mm">Notes</span></h3>
+    <ol>
+      <li>試験が始まるまで、この問題用紙を開けないでください。<span class="en">Do not open this question booklet until the test begins.</span></li>
+      <li>受験票と同じように名前を下の欄に書いてください。<span class="en">Write your name below.</span></li>
+      <li>問題には解答番号の${b.listening ? "１番、２番…" : "１、２、３…"}が付いています。解答は、解答用紙にある同じ番号のところにマークしてください。
+        <span class="en">Mark your answers on the 解答用紙 (answer sheet) at the same numbers, then copy them into JStudy's answer sheet.</span></li>
+      ${b.listening ? `<li>メモをとってもかまいません。<span class="en">You may take notes.</span></li>` : ""}
+    </ol>
+    <div class="clock">⏱ ${clock}</div>
+    <table class="reg"><tr><td>受験番号 Examinee Registration Number</td><td></td></tr>
+      <tr><td>名前 Name</td><td></td></tr></table></div>`;
+}
+
+function optsHtml(options) {
+  const n = Math.max(...options.map(plainLen));
+  const cls = n <= 9 ? "c4" : n <= 20 ? "c2" : "c1";
+  return `<div class="opts ${cls}">${options.map((o, k) => `<span><i>${k + 1}</i>${jp(o)}</span>`).join("")}</div>`;
+}
+
+// A booklet is a list of "pieces" that are never cut by a page break: one question, or a passage with
+// its questions. The 問題 header is part of its first piece, so it never sits alone at the bottom of a
+// page. Reading 問題 and every listening 問題 start on a new page, like the real papers. A passage with
+// its questions too long for one page is split (`split`): the passage, then each question.
+function groupPieces(g, bodies, newpage) {
+  const head = `<div class="mondai"><b>問題${ZEN(g.no)}</b><span>${jp(g.instruction)}</span></div>`;
+  return bodies.map((x, k) => {
+    const withHead = h => (k ? "" : head) + h;
+    const piece = typeof x === "string" ? {html: withHead(x)}
+      : {html: withHead(x.html), split: x.parts.map((h, j) => ({html: j ? h : withHead(h)}))};
+    piece.newpage = newpage && !k;
+    piece.gend = k === bodies.length - 1;
+    return piece;
+  });
+}
+
+function writtenGroup(g) {
+  const bodies = [];
+  g.sets.forEach((s, si) => {
+    const qs = s.items.map((it, i) => `<div class="q"><span class="qn">${s.numbers[i]}</span>${
+      s.category === "textgrammar" ? "" : jp(it.question)}${optsHtml(it.options)}</div>`);
+    if (!s.passage) return bodies.push(...qs);
+    let p = jp(s.passage);
+    if (s.category === "textgrammar")      // （1）… → the question number of that blank, boxed
+      p = p.replace(/（(\d{1,2})）/g, (m, k) => s.numbers[k - 1] ? `<span class="blank">${s.numbers[k - 1]}</span>` : m);
+    const label = g.sets.length > 1 ? `<div class="plabel">（${si + 1}）</div>` : "";
+    const text = `${label}<div class="passage${g.subtype === "情報検索" ? " box" : ""}">${p}</div>`;
+    bodies.push({html: text + qs.join(""), parts: [text, ...qs]});
+  });
+  return groupPieces(g, bodies, ["reading", "textgrammar"].includes(g.category));
+}
+
+function listeningGroup(g) {
+  const printed = !g.sets.some(s => s.items[0].audio_options);
+  if (!printed) return groupPieces(g, ['<div class="memo">― メモ ―</div>'], true);
+  // options are printed unless they are spoken in the audio (a set written without spoken options
+  // in a spoken-options 問題 still gets its options printed, or it could not be answered)
+  return groupPieces(g, g.sets.map(s => `<div class="q"><div class="ban">${s.numbers[0]}番</div>${s.items[0].audio_options
+      ? '<div class="memo small">― メモ ―</div>'
+      : `<div class="opts c1">${s.items[0].options.map((o, k) => `<span><i>${k + 1}</i>${jp(o)}</span>`).join("")}</div>`}</div>`), true);
+}
+
+// The page lays out every printed page itself (.pg, a fixed A4 content height), so the printer's page
+// breaks are exactly ours: the page count is exact and the blank pages for double-sided printing land
+// where they should. Pieces are filled in order; one that doesn't fit goes to the next page; one taller
+// than a whole page is split, and a part still too tall is shrunk to fit (zoom). m is a hidden box at
+// the printed width.
+function layoutPages(pieces, m, pageH) {
+  m.innerHTML = "";
+  let pg = null;
+  const newPage = () => { pg = document.createElement("div"); pg.className = "pg"; m.append(pg); };
+  const place = piece => {
+    const d = document.createElement("div");
+    d.className = "unit" + (piece.gend ? " gend" : "");
+    d.innerHTML = piece.html;
+    if (!pg || (piece.newpage && pg.childElementCount)) newPage();
+    pg.append(d);
+    if (pg.scrollHeight <= pageH) return;
+    d.remove();
+    if (pg.childElementCount) {
+      newPage(); pg.append(d);
+      if (pg.scrollHeight <= pageH) return;
+      d.remove();
+    }
+    if (piece.split) return piece.split.forEach((x, j) => place({...x, gend: piece.gend && j === piece.split.length - 1}));
+    pg.append(d);
+    d.style.zoom = (pageH / pg.scrollHeight * 0.98).toFixed(3);
+  };
+  pieces.forEach(place);
+  return m.querySelectorAll(".pg").length;
+}
+
+// 解答用紙: one per booklet, like the real マークシート (header, name boxes, notes with marking examples,
+// then a row of numbered ovals for every question, grouped by 問題 in columns).
+function answerSheet(b) {
+  const lv = P.mock.level, kana = ["N5", "N4", "N3"].includes(lv);
+  const notes = kana
+    ? [["くろいえんぴつ（HB、No.2）でかいてください。（ペンやボールペンではかかないでください。）", "Use a black medium soft (HB or No.2) pencil. (Do not use any kind of pen.)"],
+       ["かきなおすときは、けしゴムできれいにけしてください。", "Erase any unintended marks completely."],
+       ["きたなくしたり、おったりしないでください。", "Do not soil or bend this sheet."]]
+    : [["黒い鉛筆（HB、No.2）で書いてください。（ペンやボールペンでは書かないでください。）", "Use a black medium soft (HB or No.2) pencil. (Do not use any kind of pen.)"],
+       ["書き直すときは、消しゴムできれいに消してください。", "Erase any unintended marks completely."],
+       ["汚くしたり、折ったりしないでください。", "Do not soil or bend this sheet."]];
+  const ov = (n, cls = "") => `<span class="ov ${cls}">${n}</span>`;
+  const groups = b.groups.map(g => `<div class="ag"><div class="agh">問題${g.no}</div>${g.sets.flatMap(s => s.items.map((it, i) =>
+    `<div class="ar"><span class="an">${s.numbers[i]}</span>${it.options.map((_, k) => ov(k + 1)).join("")}</div>`)).join("")}</div>`).join("");
+  return `<div class="sheet ans"><div class="ahead"><div class="alv">${lv}</div>
+      <div><div class="atitle">${kana ? "かいとうようし" : "解答用紙"}</div><div class="abook">${esc(b.title)}</div></div></div>
+    <table class="areg"><tr><td>${kana ? "じゅけんばんごう" : "受験番号"}<br><small>Examinee Registration Number</small></td><td class="acells">${"<i></i>".repeat(13)}</td></tr>
+      <tr><td>${kana ? "なまえ" : "名前"}<br><small>Name</small></td><td></td></tr></table>
+    <div class="anotes"><b>${kana ? "〈ちゅうい Notes〉" : "〈注意 Notes〉"}</b><ol>${notes.map(([j, e]) => `<li>${j}<span class="en">${e}</span></li>`).join("")}
+      <li>マークれい Marking Examples
+        <table class="amark"><tr><td>よいれい<br><small>Correct Example</small></td><td>わるいれい<br><small>Incorrect Examples</small></td></tr>
+        <tr><td>${ov("", "fill")}</td><td>${ov("✓", "bad")} ${ov("✕", "bad")} ${ov("", "half")} ${ov("", "dot")} ${ov("", "thin")} ${ov("", "ring")}</td></tr></table></li></ol></div>
+    <div class="acols ${b.listening ? "two" : ""}">${groups}</div></div>`;
+}
+
+// What gets printed, in order: booklets (cover + pages), then the answer sheets (one page each,
+// shrunk if a full mock's sheet would not fit). With "double-sided", a blank page follows every part
+// with an odd number of pages (except the last), so each part starts on a front page.
+function renderPaper() {
+  const chosen = [...document.querySelectorAll("[data-b]:checked")].map(x => +x.dataset.b);
+  const m = document.createElement("div");
+  m.className = "paper measure";
+  document.body.append(m);
+  m.innerHTML = '<div style="height:100mm"></div>';
+  const pageH = m.firstChild.offsetHeight / 100 * PAGE_MM;
+  const parts = [];        // [label, html, pages]
+  P.booklets.forEach((b, i) => {
+    if (!chosen.includes(i)) return;
+    const n = layoutPages(b.groups.flatMap(b.listening ? listeningGroup : writtenGroup), m, pageH);
+    parts.push([b.title, cover(b) + `<div class="sheet">${m.innerHTML}</div>`, 1 + n]);
+  });
+  if (opt.sheets) P.booklets.forEach(b => {
+    m.innerHTML = answerSheet(b);
+    const sh = m.firstChild;
+    if (sh.scrollHeight > pageH) sh.style.zoom = (pageH / sh.scrollHeight * 0.98).toFixed(3);
+    parts.push(["解答用紙 " + b.title, m.innerHTML, 1]);
+  });
+  m.remove();
+  let total = 0, blanks = 0;
+  $("#paper").innerHTML = parts.map(([, html, n], k) => {
+    total += n;
+    if (opt.duplex && n % 2 && k < parts.length - 1) { total++; blanks++; return html + '<div class="sheet padpage">&nbsp;</div>'; }
+    return html;
+  }).join("");
+  const el = $("#pages");
+  if (!el) return;
+  el.innerHTML = total ? `📄 This prints <b>${total} A4 pages</b>${opt.duplex
+      ? ` on <b>${Math.ceil(total / 2)} sheets of paper</b>${blanks ? ` (${blanks} blank page${blanks > 1 ? "s" : ""} added so each part starts on a front)` : ""}`
+      : `, or ${Math.ceil(total / 2)} sheets if your printer prints double-sided`}:
+    ${parts.map(([l, , n]) => `${esc(l)} ${n}`).join(" · ")} (covers included).` : "Nothing selected.";
+}
+
+// ------------------------------------------------------------------ listening
+// The playlist is played step by step in ONE audio element (so phones that only allow
+// audio started by a tap keep playing), with timed silences in between.
+let L = {i: 0, running: false, paused: false, timer: null, waitLeft: 0, lock: null};
+const playing = () => L.running;
+const steps = () => P.playlist;
+
+function renderListenUi() {
+  const v = $("#listenui");
+  v.innerHTML = `<div class="panel player"><h2>2. 聴解: play the listening section</h2>
+      <ul style="margin:0 0 8px;padding-left:1.2em">
+        <li>Have the 聴解 booklet and a pen ready. The audio runs from start to end like the real exam: 問題 introductions,
+          questions and silent time to mark your answer.</li>
+        <li>Keep this screen <b>on</b> (on a phone, a locked screen can stop the audio). A laptop or tablet is best.</li>
+        <li>Set the volume with “Test sound” first. Don't pause: the real exam can't be paused.</li>
+      </ul>
+      <label><input type="checkbox" id="brk" ${opt.brk ? "checked" : ""} ${L.running ? "disabled" : ""}>
+        Take a short break halfway (about a minute of music, then the audio continues)</label>
+      <div class="now" id="now">${L.running ? "" : L.i >= steps().length ? "Finished" : ""}</div>
+      <div class="bar"><i id="prog"></i></div>
+      <div class="row">
+        <button class="btn big" id="startBtn" ${P.ready ? "" : "disabled"}>${L.running ? "Playing…" : L.i ? "▶ Start again from the beginning" : "▶ Start the listening section"}</button>
+        <button class="btn ghost" id="testBtn">🔊 Test sound</button>
+        <button class="btn ghost" id="pauseBtn" ${L.running ? "" : "hidden"}>${L.paused ? "▶ Resume" : "❚❚ Pause (emergency only)"}</button>
+      </div>
+      <div id="done" class="muted"></div>
+      <audio id="aud" preload="auto"></audio></div>`;
+  $("#brk").onchange = e => { opt.brk = e.target.checked; localStorage.paperBreak = opt.brk ? "1" : "0"; L.i = 0; load(); };
+  $("#testBtn").onclick = () => { const a = $("#aud"); a.src = "/audio/paper-chime.mp3"; a.play().catch(() => {}); };
+  $("#startBtn").onclick = startListening;
+  $("#pauseBtn").onclick = togglePause;
+  showProgress();
+}
+
+function showProgress() {
+  const n = steps().length, el = $("#prog");
+  if (el) el.style.width = `${Math.min(100, 100 * L.i / n)}%`;
+  const mark = [...steps().slice(0, L.i + 1)].reverse().find(s => s.mark);
+  if ($("#now") && L.running) $("#now").textContent = mark ? mark.mark : "";
+}
+
+async function startListening() {
+  if (L.running || !P.ready) return;
+  L = {...L, i: 0, running: true, paused: false};
+  try { L.lock = await navigator.wakeLock?.request("screen"); } catch (e) { L.lock = null; }
+  renderListenUi();
+  runStep();
+}
+
+function runStep() {
+  if (!L.running || L.paused) return;
+  const s = steps()[L.i], a = $("#aud");
+  showProgress();
+  if (!s) return finishListening();
+  const next = () => { L.i++; runStep(); };
+  if (s.mark) return next();
+  if (s.wait) {
+    L.waitLeft = s.wait * 1000; L.waitStart = Date.now();
+    L.timer = setTimeout(next, L.waitLeft);
+    return;
+  }
+  const file = s.file || s.audio;
+  a.onended = next;
+  a.onerror = () => { $("#done").textContent = `Could not play ${file}; skipped.`; next(); };
+  a.src = "/audio/" + file;
+  a.playbackRate = 1;
+  a.play().catch(e => {          // blocked by the browser (no tap yet): wait for ▶ Resume
+    if (e.name !== "NotAllowedError") return;
+    L.paused = true; $("#pauseBtn").textContent = "▶ Resume";
+  });
+}
+
+function togglePause() {
+  const a = $("#aud"), s = steps()[L.i];
+  L.paused = !L.paused;
+  $("#pauseBtn").textContent = L.paused ? "▶ Resume" : "❚❚ Pause (emergency only)";
+  if (L.paused) {
+    if (s?.wait) { clearTimeout(L.timer); L.waitLeft -= Date.now() - L.waitStart; } else a.pause();
+  } else if (s?.wait) {
+    L.waitStart = Date.now(); L.timer = setTimeout(() => { L.i++; runStep(); }, Math.max(0, L.waitLeft));
+  } else if (a.src && !a.ended && a.currentTime > 0) a.play(); else runStep();
+}
+
+function finishListening() {
+  L.running = false;
+  try { L.lock?.release(); } catch (e) {}
+  renderListenUi();
+  $("#now").textContent = "Finished";
+  $("#done").innerHTML = P.mock.status === "done" ? "The listening section is over." : `The listening section is over. Now open
+    JStudy's <a href="/?tab=mock">Mock exam</a> page and type your answers into the answer sheet.`;
+}
+
+window.addEventListener("beforeunload", e => { if (L.running) { e.preventDefault(); e.returnValue = ""; } });
+document.addEventListener("visibilitychange", async () => {
+  if (L.running && document.visibilityState === "visible" && !L.lock) {
+    try { L.lock = await navigator.wakeLock?.request("screen"); } catch (e) {}
+  }
+});
+load();
+</script>
+</body>
+</html>

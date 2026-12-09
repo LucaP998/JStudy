@@ -23,7 +23,8 @@ def init(path):
                  ("sets", "no_review INTEGER NOT NULL DEFAULT 0"), ("sets", "cram_id INTEGER"),
                  ("jobs", "cram_id INTEGER"), ("answers", "cram_id INTEGER"),
                  ("sets", "grammar_id TEXT"), ("sets", "steered INTEGER NOT NULL DEFAULT 0"),
-                 ("grammar_pages", "note TEXT"), ("grammar_pages", "previous TEXT")]
+                 ("grammar_pages", "note TEXT"), ("grammar_pages", "previous TEXT"),
+                 ("mocks", "paper INTEGER NOT NULL DEFAULT 0")]
         for table, coldef in added:
             cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
             if coldef.split()[0] not in cols:

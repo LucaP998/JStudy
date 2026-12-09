@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 import anki
 import levels
+import paper
 import store
 
 HERE = Path(__file__).resolve().parent
@@ -174,9 +175,10 @@ def assemble(conn, mock):
     return plan
 
 
-def start_mock(conn, level, size):
+def start_mock(conn, level, size, on_paper=False):
     plan = [dict(s, set_ids=[]) for s in levels.mock_plan(level, size)]
-    cur = conn.execute("INSERT INTO mocks (level, size, plan) VALUES (?, ?, ?)", (level, size, json.dumps(plan)))
+    cur = conn.execute("INSERT INTO mocks (level, size, plan, paper) VALUES (?, ?, ?, ?)",
+                       (level, size, json.dumps(plan), int(on_paper)))
     mock = conn.execute("SELECT * FROM mocks WHERE id = ?", (cur.lastrowid,)).fetchone()
     plan = assemble(conn, mock)
     # Ask Claude for whatever is missing, in exam order (the worker runs jobs by id).
@@ -264,7 +266,7 @@ def mock_view(conn, level):
     history = []
     for m in conn.execute("SELECT * FROM mocks WHERE status = 'done' AND level = ? ORDER BY id DESC LIMIT 10",
                           (level,)).fetchall():
-        history.append({"id": m["id"], "size": m["size"], "finished_at": m["finished_at"],
+        history.append({"id": m["id"], "size": m["size"], "finished_at": m["finished_at"], "paper": bool(m["paper"]),
                         "sections": mock_scores(conn, m, load_sets(conn, m))[0]})
     info = {"level": level, "scoring": scoring_info(level), "history": history,
             "sizes": {sz: levels.mock_items(level, sz) for sz in ("half", "full")}}
@@ -283,7 +285,7 @@ def mock_view(conn, level):
                             (mock["level"],)).fetchone()[0]
     total = sum(s["count"] * s.get("items", 1) for s in plan)
     return {**info, "mock": {"id": mock["id"], "level": mock["level"], "size": mock["size"],
-                             "created_at": mock["created_at"], "total_items": total},
+                             "paper": bool(mock["paper"]), "created_at": mock["created_at"], "total_items": total},
             "slots": [{"subtype": s["subtype"], "category": s["category"], "count": s["count"],
                        "filled": len(s["set_ids"])} for s in plan],
             "sets": [sets[i] for s in plan for i in s["set_ids"]],
@@ -310,8 +312,86 @@ def mock_result(conn, mock_id):
             review.append({**st, "marks": marks, "numbers": [nums[(sid, i)] for i in range(len(st["items"]))],
                            "missed": any(not m["correct"] or m["unsure"] for m in marks)})
     return {"id": mock["id"], "level": mock["level"], "size": mock["size"], "created_at": mock["created_at"],
-            "finished_at": mock["finished_at"], "scoring": scoring_info(mock["level"]),
+            "finished_at": mock["finished_at"], "paper": bool(mock["paper"]), "scoring": scoring_info(mock["level"]),
             "sections": sections, "slots": slots, "review": review}
+
+
+def paper_view(conn, mock, furi="exam", take_break=False):
+    """A paper mock: booklets in exam order (問題 groups, printed question numbers), the listening
+    playlist, the answers typed in so far, and what is still missing before it can be printed.
+    furi: exam (readings only on kanji above the level), all, or none (the page drops them)."""
+    # a finished mock keeps its sets: only a running one is still being filled
+    plan = assemble(conn, mock) if mock["status"] == "active" else json.loads(mock["plan"])
+    sets = load_sets(conn, mock)
+    level = mock["level"]
+    if furi == "exam":
+        sets = {sid: paper.map_text(s, lambda t: paper.exam_furigana(t, level)) for sid, s in sets.items()}
+    booklets = []
+    for title, _, cats in paper.BOOKLETS[level]:
+        listening = cats == ["listening"]
+        groups, n = [], 0
+        for slot in plan:
+            if slot["category"] not in cats or not slot["set_ids"]:
+                continue
+            if listening:
+                n = 0                                   # listening numbers restart in every 問題 (1番, 2番…)
+            out = []
+            for sid in slot["set_ids"]:
+                s = dict(sets[sid])
+                s["numbers"] = list(range(n + 1, n + 1 + len(s["items"])))
+                n += len(s["items"])
+                out.append(s)
+            no = len(groups) + 1
+            groups.append({"no": no, "category": slot["category"], "subtype": slot["subtype"], "sets": out,
+                           "instruction": paper.listen_instruction(level, slot["subtype"], no,
+                                                                   3 if slot["subtype"] == "即時応答" else 4)
+                           if listening else paper.instruction(level, slot, out)})
+        booklets.append({"title": title, "listening": listening, "groups": groups,
+                         "minutes": paper.booklet_minutes(level, mock["size"], cats)})
+    listen = next((b["groups"] for b in booklets if b["listening"]), [])
+    steps = paper.playlist(level, listen, take_break)
+    for st in steps:
+        if "say" in st:
+            st["file"] = paper.clip_name(st["say"], level)
+        elif "sound" in st:
+            st["file"] = paper.SOUNDS[st["sound"]]
+    files = {st["file"] for st in steps if "file" in st} | {st["audio"] for st in steps if "audio" in st}
+    missing_audio = sum(1 for f in files if not f or not (AUDIO_DIR / f).is_file())
+    missing_sets = sum(s["count"] - len(s["set_ids"]) for s in plan)
+    pending = conn.execute("SELECT COALESCE(SUM(count - made), 0) FROM jobs WHERE origin = 'mock' "
+                           "AND status IN ('pending', 'running')").fetchone()[0]
+    rows = conn.execute("SELECT set_id, item, chosen, unsure FROM answers WHERE mock_id = ?", (mock["id"],)).fetchall()
+    answered = {f"{r['set_id']}:{r['item']}": r["chosen"] for r in rows}
+    unsure = [f"{r['set_id']}:{r['item']}" for r in rows if r["unsure"]]
+    return {"unsure": unsure, "mock": {"id": mock["id"], "level": level, "size": mock["size"], "created_at": mock["created_at"],
+                     "status": mock["status"]},
+            "booklets": booklets, "playlist": steps, "answered": answered,
+            "missing_sets": missing_sets, "writing": pending > 0, "missing_audio": missing_audio,
+            "ready": (missing_sets == 0 or not pending) and missing_audio == 0}
+
+
+def save_sheet(conn, mock, marks, unsure=()):
+    """Store the answers typed in from a paper mock's answer sheet ({"set:item": option or None}).
+    Replaces what was typed before; blank answers are not stored (they count as wrong). unsure: the
+    "set:item" keys marked 🤔 (they come back for review even when right)."""
+    unsure = {str(k) for k in unsure or ()}
+    sets = {sid: s for sid, s in load_sets(conn, mock).items()}
+    conn.execute("DELETE FROM answers WHERE mock_id = ?", (mock["id"],))
+    n = 0
+    for key, chosen in marks.items():
+        try:
+            sid, i = map(int, key.split(":"))
+        except ValueError:
+            continue
+        if sid not in sets or not 0 <= i < len(sets[sid]["items"]) or chosen is None:
+            continue
+        options = sets[sid]["items"][i]["options"]
+        if not isinstance(chosen, int) or not 0 <= chosen < len(options):
+            continue
+        conn.execute("INSERT INTO answers (set_id, item, chosen, correct, unsure, mock_id) VALUES (?,?,?,?,?,?)",
+                     (sid, i, chosen, int(chosen == sets[sid]["items"][i]["answer"]), int(key in unsure), mock["id"]))
+        n += 1
+    return n
 
 
 # ------------------------------------------------------------------ cram sessions
@@ -548,8 +628,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
-        if url.path in ("/", "/index.html"):
-            body = (HERE / "index.html").read_bytes()
+        if url.path in ("/", "/index.html", "/paper"):
+            body = (HERE / ("paper.html" if url.path == "/paper" else "index.html")).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
@@ -579,6 +659,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"mock": None, "need_level": True})
                 touch(conn)
                 self.send_json(mock_view(conn, level))
+        elif url.path == "/api/mock/paper":
+            with db() as conn:
+                # the running paper mock, or a finished one (?id=) to replay its listening or reprint it
+                mock = (conn.execute("SELECT * FROM mocks WHERE id = ? AND status = 'done'", (int(q["id"]),)).fetchone()
+                        if q.get("id", "").isdigit() else active_mock(conn))
+                if not mock or not mock["paper"]:
+                    return self.send_json({"error": "No paper mock is running."}, 404)
+                touch(conn)
+                furi = q.get("furi") if q.get("furi") in ("exam", "all", "none") else "exam"
+                self.send_json(paper_view(conn, mock, furi, q.get("break") == "1"))
         elif url.path == "/api/mock/result":
             with db() as conn:
                 r = mock_result(conn, int(q.get("id", 0)))
@@ -685,9 +775,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "Finish or discard your cram first (Cram page)."}, 409)
                 if body.get("size") not in ("half", "full"):
                     return self.send_json({"error": "bad size"}, 400)
-                start_mock(conn, level, body["size"])
+                start_mock(conn, level, body["size"], bool(body.get("paper")))
                 touch(conn)
                 self.send_json({"ok": True})
+            elif path == "/api/mock/sheet":
+                mock = active_mock(conn)
+                if not mock or not mock["paper"]:
+                    return self.send_json({"error": "No paper mock is running."}, 404)
+                if not isinstance(body.get("answers"), dict):
+                    return self.send_json({"error": "bad answers"}, 400)
+                n = save_sheet(conn, mock, body["answers"], body.get("unsure") if isinstance(body.get("unsure"), list) else ())
+                touch(conn)
+                self.send_json({"ok": True, "saved": n})
             elif path in ("/api/mock/finish", "/api/mock/abandon"):
                 mock = active_mock(conn)
                 if not mock:

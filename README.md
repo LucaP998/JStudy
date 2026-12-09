@@ -28,6 +28,11 @@ couch over your home network.
 - **Mock exams.** Half or full mock in the real structure of your level, no feedback until the
   end, then a score per scored section with the official pass marks and a review of every mistake.
   Optional timer (total and per question) with pause.
+- **Paper mock exams.** The same mock, printed: booklets laid out like the real 問題用紙 (cover with the
+  official time limit, 問題 headers and instruction lines, running question numbers), furigana in exam
+  style (only on words with kanji above the level), on every word, or none. The listening section plays
+  in one go from the app (chimes, narrator introductions, 1番, 2番…, answer pauses, an optional break),
+  and an answer-sheet screen (①②③④) turns your pen answers into the usual score and review.
 - **Cram.** Type a weak point ("敬語", "〜わけ・〜はず") and get 10–30 exam-style questions on it: Claude
   picks the question types where the topic fits. Answers are shown after each question; cram
   questions stay out of normal study, mistakes go to your reviews.
@@ -151,6 +156,9 @@ mistakes, especially in explanations.
 - **Review:** only the questions due for review.
 - **📝 Mock exam** (☰ menu): a half or full exam for your level. *Stop mock* lets you discard it (as if you
   never started) or keep your answers; a finished mock can be deleted from its results page.
+  *On paper* starts a paper mock: open the exam page (`/paper`) to print the booklets (or save them as PDF)
+  and play the listening section. Time the written booklets yourself with a real clock (the app's timer
+  isn't used), then type your answers into the answer sheet on the Mock exam page.
 - **📚 Cram** (☰ menu): a topic and 10, 20 or 30 questions. Suggestions come from your recent mistakes;
   *Cram again* makes new questions on the same topic.
 - **Level badge** (next to the title): switch between N5 and N1.
@@ -194,6 +202,9 @@ Troubleshooting:
 app/server.py               web server and JSON API (stdlib only)
 app/index.html              the whole UI (one file, no build step)
 app/levels.py               JLPT structure per level: question types, mock plans, pass marks, scope
+app/paper.py                paper mocks: booklets, time limits, instruction lines, listening playlist
+app/paper.html              the printable exam page and the listening player
+app/kanji_levels.json       kanji per JLPT level (for exam-style furigana on paper mocks)
 app/grammar/points.json     JLPT grammar points N5–N1 (one per line, permanent IDs, levels per point)
 app/store.py                database setup and upgrades (shared with the worker)
 app/schema.sql              SQLite schema
@@ -223,6 +234,10 @@ Text uses `[漢字|かんじ]` for furigana and `【 】` for the underlined par
   (Jonathan Waller, CC BY) and the [Wikibooks JLPT Guide](https://en.wikibooks.org/wiki/JLPT_Guide)
   (CC BY-SA), checked against the usual JLPT textbook syllabus. Meanings were written for JStudy. The JLPT has published
   no official grammar list since 2010.
+- Kanji levels (`app/kanji_levels.json`): from [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project)
+  (Electronic Dictionary Research and Development Group, CC BY-SA 4.0) via
+  [kanji-data](https://github.com/davidluzgouveia/kanji-data): the old official JLPT kanji levels plus the
+  school grades (N3 = up to grade 4). The JLPT has published no official kanji list since 2010.
 - App icon drawn with the [Yuji Syuku](https://fonts.google.com/specimen/Yuji+Syuku) font
   (SIL Open Font License).
 

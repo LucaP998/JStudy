@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS mocks (
     id          INTEGER PRIMARY KEY,
     level       TEXT,
     size        TEXT NOT NULL,          -- full | half
+    paper       INTEGER NOT NULL DEFAULT 0,       -- 1 = printed paper mock (answers typed in afterwards)
     status      TEXT NOT NULL DEFAULT 'active',   -- active | done | abandoned
     plan        TEXT NOT NULL,
     created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
