@@ -81,6 +81,8 @@ CLAUDE_LOCKDOWN = [
 ]
 
 POLL = 5                                  # seconds between passes
+MIN_PAUSE = 1                             # seconds between passes even when busy: a pass that keeps
+                                          # finding "work" without doing any cannot become a busy loop
 ACTIVE_WINDOW = timedelta(minutes=45)     # "studying" = UI used within this window
 ENGINE_IDLE = timedelta(minutes=10)       # stop VOICEVOX after this long unused
 AUTH_CHECK_EVERY = 3600                   # seconds between Claude login checks
@@ -268,6 +270,7 @@ CRAM_PLAN_SCHEMA = {
 CRAM_TYPES_MAX = 7                        # question types per cram
 
 RUBY = re.compile(r"\[([^|\]]+)\|[^\]]+\]")
+RUBY_PAIR = re.compile(r"\[([^|\]]+)\|([^\]]+)\]")
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -793,6 +796,14 @@ def shuffle_options(s):
     return s
 
 
+def mock_in_progress(conn):
+    """True while a mock holds back normal (auto) writing. A paper mock can wait printed for days:
+    once its own sets are all written, normal top-ups go on. one_pass and run_job must agree on
+    this, or an auto job is picked and paused again in a tight loop."""
+    return conn.execute("""SELECT 1 FROM mocks WHERE status = 'active' AND (paper = 0 OR EXISTS
+                           (SELECT 1 FROM jobs WHERE origin = 'mock' AND status IN ('pending', 'running')))""").fetchone() is not None
+
+
 def run_job(conn, job):
     cat, remaining = job["category"], job["count"] - job["made"]
     level = job["level"] or store.current_level(conn) or levels.LEGACY_LEVEL
@@ -800,7 +811,7 @@ def run_job(conn, job):
     conn.commit()
     failures = 0
     while remaining > 0:
-        if job["origin"] == "auto" and conn.execute("SELECT 1 FROM mocks WHERE status = 'active'").fetchone():
+        if job["origin"] == "auto" and mock_in_progress(conn):
             log(f"job {job['id']}: mock exam started, pausing until it ends")
             conn.execute("UPDATE jobs SET status = 'pending' WHERE id = ?", (job["id"],))
             conn.commit()
@@ -949,7 +960,7 @@ def synth(query, speaker):
 
 
 UUN = re.compile("ううん")
-AUDIO_FIX = 4     # bump when the pronunciation fixes change; rerecord_audio re-records the sets affected
+AUDIO_FIX = 5     # bump when the pronunciation fixes change; rerecord_audio re-records the sets affected
 
 
 def fix_interjections(query, text):
@@ -1002,11 +1013,69 @@ def speech_rate(queries):
     return moras / secs if secs else None
 
 
+# --- furigana-aware speech: plain() drops the readings, so VOICEVOX guesses each kanji's reading
+# itself (e.g. 方 as ほう where the furigana says かた). voice_query checks every furigana word against
+# what VOICEVOX would say and spells the misread ones in kana.
+_VOWEL_OF = {ch: row[0] for row in ("アカサタナハマヤラワガザダバパャァ", "イキシチニヒミリギジヂビピィ",
+             "ウクスツヌフムユルグズヅブプュゥ", "エケセテネヘメレゲゼデベペェ", "オコソトノホモヨロゴゾドボポョォ") for ch in row}
+
+
+def _katakana(s):
+    s = "".join(chr(ord(c) + 96) if "ぁ" <= c <= "ゖ" else c for c in s)
+    return s.replace("ヲ", "オ").replace("ヅ", "ズ").replace("ヂ", "ジ")
+
+
+def spoken_kana(query):
+    return _katakana("".join(m["text"] for p in query["accent_phrases"] for m in p["moras"]))
+
+
+def kana_pattern(reading):
+    """Regex over VOICEVOX's katakana accepting the usual spellings of `reading` (ギョウ/ギョオ/ギョー)."""
+    out, prev = "", ""
+    for ch in _katakana(reading):
+        v = _VOWEL_OF.get(prev, "")
+        if ch == "ー" or (v and ch == v):
+            out += "[アイウエオー]"
+        elif v == "オ" and ch == "ウ":
+            out += "[ウオー]"
+        elif v == "エ" and ch == "イ":
+            out += "[イエー]"
+        else:
+            out += re.escape(ch)
+        prev = ch
+    return out
+
+
+def misread_words(text, speaker, query):
+    """Furigana words of `text` that VOICEVOX would not read as their furigana says: [(kanji, kana)]."""
+    said, bad = spoken_kana(query), []
+    for kanji, kana in dict.fromkeys(RUBY_PAIR.findall(text)):
+        pat = kana_pattern(kana)
+        if len(re.findall(pat, said)) >= text.count(f"[{kanji}|{kana}]"):
+            continue
+        # not found: confirm with the word spelled in kana (a different kana string = misread)
+        alt = plain(text.replace(f"[{kanji}|{kana}]", kana))
+        if spoken_kana(audio_query(alt, speaker)) != said:
+            bad.append((kanji, kana))
+    return bad
+
+
+def voice_query(text, speaker):
+    """(audio query, text actually spoken) for a line with [漢字|かんじ] furigana."""
+    query = audio_query(plain(text), speaker)
+    bad = misread_words(text, speaker, query)
+    if not bad:
+        return query, plain(text)
+    for kanji, kana in bad:
+        text = text.replace(f"[{kanji}|{kana}]", kana)
+    return audio_query(plain(text), speaker), plain(text)
+
+
 NUMBERS = ["いち", "に", "さん", "よん"]
 
 
 def audio_segments(s):
-    """[(speaker_id, text, pause_after, option_index or None)] for one listening set. Spoken options
+    """[(speaker_id, text with furigana, pause_after, option_index or None)] for one listening set. Spoken options
     (audio_options) are tagged with their index, so make_audio can note where each one is."""
     male, female = random.choice(MALE), random.choice(FEMALE)
     voice = {"N": NARRATOR, "M": male, "F": female}
@@ -1014,7 +1083,7 @@ def audio_segments(s):
     for i, line in enumerate(script):
         nxt = script[i + 1]["speaker"] if i + 1 < len(script) else None
         pause = PAUSE_BLOCK if "N" in (line["speaker"], nxt) else PAUSE_LINE
-        segs.append((voice[line["speaker"]], plain(line["text"]), pause, None))
+        segs.append((voice[line["speaker"]], line["text"], pause, None))
     item = s["items"][0]
     if item.get("audio_options"):
         if s.get("subtype") == "即時応答":
@@ -1025,7 +1094,7 @@ def audio_segments(s):
         segs[-1] = (*segs[-1][:2], PAUSE_BLOCK, None)
         for k, (n, opt) in enumerate(zip(NUMBERS, item["options"])):
             segs.append((NARRATOR, n, 0.5, k))
-            segs.append((reply, plain(opt), PAUSE_LINE + 0.4, k))
+            segs.append((reply, opt, PAUSE_LINE + 0.4, k))
     return segs
 
 
@@ -1035,7 +1104,7 @@ def make_audio(set_row, name=None):
     number word to the end of the option), else None; rate is the target mora/s used."""
     s = {**json.loads(set_row["data"]), "subtype": set_row["subtype"]}
     segs = audio_segments(s)
-    queries = [fix_interjections(audio_query(text, speaker), text) for speaker, text, _, _ in segs]
+    queries = [fix_interjections(*voice_query(text, speaker)) for speaker, text, _, _ in segs]
     # one speed factor for the whole set, from the speakers' lines (not the narrator's), so the
     # natural differences between lines and speakers stay
     rate = LEVEL_RATE.get(set_row["level"], LEVEL_RATE["N1"])
@@ -1258,8 +1327,7 @@ def one_pass(conn):
     # During a mock exam only its questions (and explicit requests) are written: reserving
     # sets for the mock empties the normal pool, and refilling it can wait until the mock ends.
     # A paper mock can wait printed for days: once its sets are all written, normal top-ups go on.
-    in_mock = conn.execute("""SELECT 1 FROM mocks WHERE status = 'active' AND (paper = 0 OR EXISTS
-                              (SELECT 1 FROM jobs WHERE origin = 'mock' AND status IN ('pending', 'running')))""").fetchone() is not None
+    in_mock = mock_in_progress(conn)
     settings = store.get_settings(conn)
     if level and (studying(conn) or settings["schedule"] == "always"):
         plan = top_up_plan(conn, level, settings)
@@ -1387,8 +1455,7 @@ def main():
             busy = False
         if "--once" in sys.argv:
             break
-        if not busy:
-            time.sleep(POLL)
+        time.sleep(MIN_PAUSE if busy else POLL)
 
 
 if __name__ == "__main__":

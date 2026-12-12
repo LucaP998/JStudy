@@ -1556,36 +1556,73 @@ async function showAnki() {
     : r.error ? `⚠ ${esc(r.error)}`
     : `✓ Connected · <b>${r.reviews_today}</b> review${r.reviews_today === 1 ? "" : "s"} today (${r.cards_today} card${r.cards_today === 1 ? "" : "s"}) · last sync ${esc(r.last_change.slice(5))}`;
 }
-async function renderStats() {
-  await refreshStats();
-  if (st.profile.text === null) st.profile.text = (await api("/api/profile")).text ?? "";
-  if (QUESTION_TABS.includes(st.tab) || st.tab === "grammar") return;
-  if (!st.stats.level) return renderWelcome();
-  const P = st.tab === "profile", S = st.tab === "settings";
-  const s = st.stats, workerOn = s.worker_seen && (Date.now() - new Date(s.worker_seen.replace(" ", "T"))) < 90000;
+// Profile/Settings: the parts that change while the page is open (counts, usage, worker, queue,
+// mistakes). The page is drawn once; the 10 s tick (updateLive) swaps only these parts, so forms,
+// the scroll position and open <details> are left alone.
+function liveParts(s) {
+  const workerOn = s.worker_seen && (Date.now() - new Date(s.worker_seen.replace(" ", "T"))) < 90000;
   const tp = pct(s.today.correct, s.today.answered);
-  $("#main").innerHTML = `<h2 class="pagetitle">${P ? "Profile" : "Settings"}</h2>
-  ${S && s.worker_warning ? `<div class="card" style="background:var(--warn-bg)"><b>⚠ Claude</b><p style="margin:4px 0 0">${esc(s.worker_warning)}</p></div>` : ""}
-  ${P ? `<div class="card"><div class="kpis">
+  return {
+    warn: s.worker_warning ? `<div class="card" style="background:var(--warn-bg)"><b>⚠ Claude</b><p style="margin:4px 0 0">${esc(s.worker_warning)}</p></div>` : "",
+    kpis: `<div class="card"><div class="kpis">
     <div class="kpi"><div class="v">${s.today.answered}</div><div class="l">answered today</div></div>
     <div class="kpi"><div class="v">${tp === null ? "–" : tp + "%"}</div><div class="l">correct today</div></div>
     <div class="kpi"><div class="v">${s.reviews_due}</div><div class="l">reviews due (${s.reviews_waiting} in cycle)</div></div>
-  </div></div>` : ""}
-  ${S ? `<div class="card"><h2>Claude usage</h2>${(() => {
+  </div></div>`,
+    usage: `<div class="card"><h2>Claude usage</h2>${(() => {
     const w = usageWindows(), checked = s.usage?.checked_at;
     if (!w.length) return '<p class="muted">No reading yet. It appears after the worker\'s first Claude call, and only with a Claude subscription login (API keys report no usage).</p>';
     return `<div class="ulist">${w.map(x => `<div><div style="display:flex;justify-content:space-between"><span>${x.key === "five_hour" ? "5-hour window" : "Weekly"}</span><b>${x.pct}%</b></div>
       <div class="bar-acc"><i style="width:${x.pct}%;background:${usageColor(x.pct)}"></i></div><span class="muted">${resetText(x.reset)}</span></div>`).join("")}</div>
       <p class="muted">Whole subscription (this app + your other Claude sessions). Checked ${checked ? new Date(checked * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "–"};
       refreshed every 10 min while you study. Automatic questions pause above ${pauseText(s.settings)} (change it under Preferences below); your own requests still run.</p>`;
-  })()}</div>` : ""}
-  ${S ? `<div class="card"><h2>Anki</h2><p class="muted" id="ankiStatus" style="margin:0">Checking…</p></div>` : ""}
-  ${P ? `<div class="card"><h2>By section</h2><table>
+  })()}</div>`,
+    sections: `<div class="card"><h2>By section</h2><table>
     <tr><th>Section</th><th>Last 7 days</th><th>All time</th><th class="num">New</th></tr>
     ${Object.entries(CATS).map(([k, v]) => { const c = s.categories[k]; return `<tr><td>${v}</td>
       <td>${accBar(pct(c.week_correct, c.week_answered))}</td><td>${accBar(pct(c.correct, c.answered))}<span class="muted">${c.answered} answered</span></td>
       <td class="num">${c.unseen}${c.generating ? `<div class="muted">+${c.generating}</div>` : ""}</td></tr>`; }).join("")}
-  </table><p class="muted">"Correct" includes answers marked 🤔 unsure; they still come back for review.</p></div>
+  </table><p class="muted">"Correct" includes answers marked 🤔 unsure; they still come back for review.</p></div>`,
+    worker: `<span class="status-dot ${workerOn ? "on" : ""}"></span>Worker ${workerOn ? "online" : "offline"}${s.worker_note ? " · " + esc(s.worker_note) : ""}
+      · voice engine ${esc(s.engine || "stopped")}`,
+    queue: `<div class="card"><h2>Generation queue${s.queue.length ? ` <span class="muted" style="font-weight:400">· ${s.queue.reduce((n, j) => n + j.count - j.made, 0)} sets to write</span>` : ""}</h2>
+    ${s.queue.length ? `<table><tr><th>#</th><th>What</th><th class="num">Progress</th></tr>
+      ${s.queue.map((j, i) => `<tr${j.status === "running" ? ' class="running"' : ""}><td class="num">${j.status === "running" ? "▶" : i + 1}</td>
+        <td>${jobLabel(j)}${j.status === "running" && s.worker_note ? `<div class="muted">${esc(s.worker_note)}</div>` : ""}</td>
+        <td class="num">${j.made}/${j.count}<div class="bar-acc"><i style="width:${100 * j.made / j.count}%;background:var(--accent)"></i></div></td></tr>`).join("")}</table>`
+      : `<p class="muted">Nothing waiting.${s.worker_note ? " " + esc(s.worker_note) : ""}</p>`}
+    ${s.auto_paused ? `<p class="pausenote">⏸ ${esc(s.auto_paused)}</p>` : ""}
+    ${s.audio_waiting ? `<p class="muted">🔊 ${s.audio_waiting} listening set(s) waiting for their audio.</p>` : ""}
+    <p class="muted">Order: your requests and mock exams first, then automatic top-ups for ${s.level} (paused while a mock exam is running). Switching level cancels
+      automatic jobs for the old level (a batch already started finishes first).</p>
+    ${s.recent_jobs.length ? `<details><summary class="muted">Recent (${s.recent_jobs.length})</summary><table>
+      ${s.recent_jobs.map(j => `<tr><td>${jobLabel(j)}${j.error ? `<div class="muted">${esc(j.error.slice(0, 120))}</div>` : ""}</td>
+        <td class="muted">${j.status}</td><td class="num">${j.made}/${j.count}</td></tr>`).join("")}</table></details>` : ""}
+  </div>`,
+    mistakes: `<div class="card"><h2>Recent mistakes</h2>
+    ${s.mistakes.length ? `<table>${s.mistakes.map(x => `<tr><td>${esc(x.target || "")}</td><td class="muted">${CATS[x.category]} · ${esc(x.subtype || "")}</td>
+      <td class="muted">${x.correct ? "unsure" : "wrong"}</td></tr>`).join("")}</table>` : '<p class="muted">None yet.</p>'}
+    ${s.flagged ? `<p class="muted">${s.flagged} question(s) reported as broken.</p>` : ""}
+  </div>`,
+  };
+}
+let liveCache = {};       // the HTML each live part was last drawn with
+const live = (parts, name) => `<div data-live="${name}" style="display:contents">${parts[name]}</div>`;
+
+async function renderStats() {
+  await refreshStats();
+  if (st.profile.text === null) st.profile.text = (await api("/api/profile")).text ?? "";
+  if (QUESTION_TABS.includes(st.tab) || st.tab === "grammar") return;
+  if (!st.stats.level) return renderWelcome();
+  const P = st.tab === "profile", S = st.tab === "settings";
+  const s = st.stats, L = liveParts(s);
+  liveCache = {...L};
+  $("#main").innerHTML = `<h2 class="pagetitle">${P ? "Profile" : "Settings"}</h2>
+  ${S ? live(L, "warn") : ""}
+  ${P ? live(L, "kpis") : ""}
+  ${S ? live(L, "usage") : ""}
+  ${S ? `<div class="card"><h2>Anki</h2><p class="muted" id="ankiStatus" style="margin:0">Checking…</p></div>` : ""}
+  ${P ? `${live(L, "sections")}
   <div class="card"><h2>About you</h2>
     <p class="muted" style="margin-top:0">Claude reads this with every batch and adapts the questions to it: your background, strong and
       weak points, what to practise more. Your recent mistakes are added automatically, so keep this for things that last. Every
@@ -1605,28 +1642,10 @@ async function renderStats() {
       <label>Focus (optional)<input type="text" name="focus" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" value="${esc(st.gen.focus)}" placeholder="e.g. onomatopoeia for feelings, 〜ばかり vs 〜だけ, 即時応答 only"></label>
       <button class="next" style="margin:0">Ask Claude</button>
     </form>
-    <p class="muted"><span class="status-dot ${workerOn ? "on" : ""}"></span>Worker ${workerOn ? "online" : "offline"}${s.worker_note ? " · " + esc(s.worker_note) : ""}
-      · voice engine ${esc(s.engine || "stopped")}</p>
+    <p class="muted" data-live="worker">${L.worker}</p>
   </div>
-  <div class="card"><h2>Generation queue${s.queue.length ? ` <span class="muted" style="font-weight:400">· ${s.queue.reduce((n, j) => n + j.count - j.made, 0)} sets to write</span>` : ""}</h2>
-    ${s.queue.length ? `<table><tr><th>#</th><th>What</th><th class="num">Progress</th></tr>
-      ${s.queue.map((j, i) => `<tr${j.status === "running" ? ' class="running"' : ""}><td class="num">${j.status === "running" ? "▶" : i + 1}</td>
-        <td>${jobLabel(j)}${j.status === "running" && s.worker_note ? `<div class="muted">${esc(s.worker_note)}</div>` : ""}</td>
-        <td class="num">${j.made}/${j.count}<div class="bar-acc"><i style="width:${100 * j.made / j.count}%;background:var(--accent)"></i></div></td></tr>`).join("")}</table>`
-      : `<p class="muted">Nothing waiting.${s.worker_note ? " " + esc(s.worker_note) : ""}</p>`}
-    ${s.auto_paused ? `<p class="pausenote">⏸ ${esc(s.auto_paused)}</p>` : ""}
-    ${s.audio_waiting ? `<p class="muted">🔊 ${s.audio_waiting} listening set(s) waiting for their audio.</p>` : ""}
-    <p class="muted">Order: your requests and mock exams first, then automatic top-ups for ${s.level} (paused while a mock exam is running). Switching level cancels
-      automatic jobs for the old level (a batch already started finishes first).</p>
-    ${s.recent_jobs.length ? `<details><summary class="muted">Recent (${s.recent_jobs.length})</summary><table>
-      ${s.recent_jobs.map(j => `<tr><td>${jobLabel(j)}${j.error ? `<div class="muted">${esc(j.error.slice(0, 120))}</div>` : ""}</td>
-        <td class="muted">${j.status}</td><td class="num">${j.made}/${j.count}</td></tr>`).join("")}</table></details>` : ""}
-  </div>` : ""}
-  ${P ? `<div class="card"><h2>Recent mistakes</h2>
-    ${s.mistakes.length ? `<table>${s.mistakes.map(x => `<tr><td>${esc(x.target || "")}</td><td class="muted">${CATS[x.category]} · ${esc(x.subtype || "")}</td>
-      <td class="muted">${x.correct ? "unsure" : "wrong"}</td></tr>`).join("")}</table>` : '<p class="muted">None yet.</p>'}
-    ${s.flagged ? `<p class="muted">${s.flagged} question(s) reported as broken.</p>` : ""}
-  </div>` : ""}
+  ${live(L, "queue")}` : ""}
+  ${P ? live(L, "mistakes") : ""}
   ${S ? `${settingsCard()}
   <p class="muted" style="text-align:center">Questions written by Claude. Voices: VOICEVOX:No.7, 青山龍星, 玄野武宏, 剣崎雌雄,
     冥鳴ひまり, もち子さん, 雨晴はう. Icon: Yuji Syuku font (SIL OFL).</p>` : ""}`;
@@ -1634,9 +1653,31 @@ async function renderStats() {
   if (P) bindProfile();
 }
 
+// The 10 s tick on Profile/Settings: fetch new stats and swap only the live parts that changed.
+// Other pages (the first-visit welcome) are simply drawn again, unless the student is typing.
+async function updateLive() {
+  const tab = st.tab;
+  if (!["profile", "settings"].includes(tab) || !$("#main [data-live]")) {
+    if (!document.activeElement.matches("input,select,textarea")) renderStats();
+    return;
+  }
+  await refreshStats();
+  if (st.tab !== tab || !$("#main [data-live]")) return;     // the student moved on meanwhile
+  if (!st.stats.level) return renderWelcome();
+  const L = liveParts(st.stats);
+  document.querySelectorAll("#main [data-live]").forEach(el => {
+    const name = el.dataset.live;
+    if (L[name] === liveCache[name]) return;
+    const open = [...el.querySelectorAll("details")].map(d => d.open);
+    el.innerHTML = liveCache[name] = L[name];
+    el.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
+  });
+  if (tab === "settings") showAnki();
+}
+
 function bindProfile() {
   const pf = $("#profileForm"), box = pf.elements.namedItem("text");
-  // The page re-renders every 10 s: remember a size the student dragged the box to (also across reloads).
+  // Remember a size the student dragged the box to, also across reloads.
   new ResizeObserver(() => { if (box.style.height) localStorage.profileHeight = box.style.height; }).observe(box);
   box.oninput = () => { st.profile.draft = box.value;
     $("#profileState").textContent = box.value !== st.profile.text ? "Unsaved changes" : ""; };
@@ -1670,7 +1711,7 @@ function bindGenerate(s) {
 }
 
 setInterval(() => { if (QUESTION_TABS.includes(st.tab) && !document.hidden) refreshStats(); }, 60000);
-setInterval(() => { if (!QUESTION_TABS.includes(st.tab) && st.tab !== "grammar" && !document.hidden && !document.activeElement.matches("input,select,textarea")) renderStats(); }, 10000);
+setInterval(() => { if (!QUESTION_TABS.includes(st.tab) && st.tab !== "grammar" && !document.hidden) updateLive(); }, 10000);
 applyFuri();
 renderModes();
 if (new URLSearchParams(location.search).get("tab") === "mock") { history.replaceState(null, "", "/"); goTo("mock"); }   // from the paper exam page

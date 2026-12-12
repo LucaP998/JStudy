@@ -615,7 +615,9 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
 
 - **Timers:**
   - `/api/stats` refreshes every 60 s on the Study page.
-  - The Profile or Settings page redraws every 10 s, but not while you are typing in a field.
+  - The Profile or Settings page fetches `/api/stats` every 10 s and swaps only its live parts
+    (`liveParts`, `updateLive`: elements marked `data-live`, redrawn only when their HTML changed).
+    Forms, the scroll position and open `<details>` are left alone.
 - **Keyboard:** `1`–`4` answer, `Enter` next, `u` undo, `p` play.
 - **Text boxes:** text fields carry `autocomplete="off"` and password-manager ignore attributes, so
   Firefox and browser extensions don't show suggestion dropdowns.
