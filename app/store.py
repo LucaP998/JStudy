@@ -206,12 +206,18 @@ def tag_grammar(conn):
 
 def grammar_stats(conn, level=None):
     """{point_id: {answered, correct, wrong, last}} over all answers to tagged sets (any level: a point
-    studied at N3 counts at N2 too). correct = right and not marked unsure."""
+    studied at N3 counts at N2 too), plus practice recorded through the API (grammar_practice).
+    correct = right and not marked unsure."""
     out = {}
-    for r in conn.execute("""SELECT s.grammar_id gid, COUNT(*) n,
-                                    SUM(CASE WHEN a.correct AND NOT a.unsure THEN 1 ELSE 0 END) ok,
-                                    MAX(a.answered_at) last
-                             FROM answers a JOIN sets s ON s.id = a.set_id
-                             WHERE s.grammar_id IS NOT NULL GROUP BY s.grammar_id"""):
+    for r in conn.execute("""SELECT gid, SUM(n) n, SUM(ok) ok, MAX(last) last FROM (
+                               SELECT s.grammar_id gid, COUNT(*) n,
+                                      SUM(CASE WHEN a.correct AND NOT a.unsure THEN 1 ELSE 0 END) ok,
+                                      MAX(a.answered_at) last
+                               FROM answers a JOIN sets s ON s.id = a.set_id
+                               WHERE s.grammar_id IS NOT NULL GROUP BY s.grammar_id
+                               UNION ALL
+                               SELECT point_id, COUNT(*), SUM(correct), MAX(created_at)
+                               FROM grammar_practice GROUP BY point_id)
+                             GROUP BY gid"""):
         out[r["gid"]] = {"answered": r["n"], "correct": r["ok"], "wrong": r["n"] - r["ok"], "last": r["last"]}
     return out

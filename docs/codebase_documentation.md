@@ -194,6 +194,11 @@ The `data` payload:
 furigana markup, kept once written. "Rewrite this page" (with an optional comment) stores the old text in
 `previous` and the comment in `note`, and queues the page again.
 
+**`grammar_practice`**: grammar practice recorded by other study tools through `POST /api/grammar/practice`
+(a point used correctly or wrongly outside JStudy's questions). `point_id`, `correct`, optional `said`, `better`,
+`source`. `store.grammar_stats` adds these to the answers, so they count everywhere the stats are used (grammar
+list, worker steering). Nothing else in the app shows them.
+
 **`meta`**: key/value store for everything else.
 
 | Key | Written by | Meaning |
@@ -270,6 +275,7 @@ A `ThreadingHTTPServer` with one `Handler` class:
 | `GET /api/asks?set_id=&item=` | Earlier asks about that question (chat history) |
 | `GET /api/grammar?level=` | Grammar points of the level (default: the current one), each with `stats` (`{answered, correct, wrong, last}` or null) and `page` (an explanation exists) |
 | `GET /api/grammar/point?id=` | One point: `point`, `stats`, `page` (`{status, content, error}` or null) and the 8 latest answers to questions on it |
+| `POST /api/grammar/practice` | For other study tools: record that a grammar point was used correctly or wrongly outside JStudy (e.g. while speaking). `{point_id}` or `{form, level}` (matched with `store.match_grammar`), `correct`, optional `said`, `better`, `source`. Saved in `grammar_practice` and counted in `store.grammar_stats` like an answer, so it steers which points get practised. Doesn't count as using the app (no generation starts). 404 if no point matches |
 | `POST /api/grammar/explain` | `{id}`: queue the point's explanation page (again, if it failed). The worker writes it in its "Ask Claude" thread |
 | `POST /api/grammar/rewrite` | `{id, note}`: rewrite a written page. The current text moves to `previous`, the optional comment to `note`, and Claude writes a new version from both (`REWRITE_NOTE`). 409 if the page isn't written yet |
 

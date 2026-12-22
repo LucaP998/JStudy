@@ -110,3 +110,17 @@ CREATE TABLE IF NOT EXISTS grammar_pages (
     created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     written_at  TEXT
 );
+
+-- Grammar practice recorded through the API by other study tools (POST /api/grammar/practice): a point
+-- used correctly or wrongly outside JStudy's questions (e.g. while speaking or writing). Counted together
+-- with quiz answers in store.grammar_stats, so it shapes which points get practised.
+CREATE TABLE IF NOT EXISTS grammar_practice (
+    id          INTEGER PRIMARY KEY,
+    point_id    TEXT NOT NULL,      -- id in app/grammar/points.json
+    correct     INTEGER NOT NULL,
+    said        TEXT,               -- what the student produced (optional)
+    better      TEXT,               -- the correction, if wrong (optional)
+    source      TEXT,               -- free label from the client (optional)
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS grammar_practice_point ON grammar_practice(point_id);

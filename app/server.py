@@ -865,6 +865,21 @@ class Handler(BaseHTTPRequestHandler):
                                    (body["set_id"], item, chosen if isinstance(chosen, int) else None, text))
                 touch(conn)
                 self.send_json({"id": cur.lastrowid})
+            elif path == "/api/grammar/practice":
+                # Practice recorded by another study tool: {point_id} or {form, level}, correct, optional
+                # said / better / source. Counts in the grammar stats like an answer. Doesn't mark the app
+                # as in use (no touch): it must not start question generation.
+                pid = str(body.get("point_id") or "")
+                if not store.grammar_point(pid):
+                    form = str(body.get("form") or "")[:80]
+                    lv = body.get("level") if body.get("level") in levels.LEVELS else None
+                    pid = store.match_grammar(form, lv) if form else None
+                if not pid:
+                    return self.send_json({"error": "no matching grammar point"}, 404)
+                clip = lambda k: (str(body[k])[:300] if body.get(k) else None)
+                conn.execute("INSERT INTO grammar_practice (point_id, correct, said, better, source) VALUES (?, ?, ?, ?, ?)",
+                             (pid, 1 if body.get("correct") else 0, clip("said"), clip("better"), clip("source")))
+                self.send_json({"ok": True, "point_id": pid, "form": store.grammar_point(pid)["form"]})
             elif path == "/api/grammar/explain":
                 # Queue the explanation page of a point (again, if it failed).
                 pid = str(body.get("id", ""))
