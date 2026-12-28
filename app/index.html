@@ -397,7 +397,7 @@ const PAGES = [["study", "📖", "Study", "Questions and reviews"],
                ["settings", "⚙️", "Settings", "Claude usage, question generation, preferences"]];
 const QUESTION_TABS = ["study", "mock", "cram"];     // pages that show questions (not the stats pages)
 // Study and Cram both use the question card (st.set, st.item, …): each page keeps its own.
-const CARD_KEYS = ["set", "item", "answered", "unsure", "chosen", "answerId", "message"];
+const CARD_KEYS = ["set", "item", "answered", "unsure", "chosen", "answerId", "result", "message"];
 function goTo(tab) {
   toggleNavMenu(false);
   if (tab !== st.tab) {
@@ -584,6 +584,7 @@ function render() {
   bindDrop();
   bindFuri();
   if (listening) setupPlayer();
+  if (st.answered && st.result) showResult();   // back from another page (e.g. the grammar page): redraw the answer
 }
 
 function setupPlayer() {
@@ -602,19 +603,25 @@ function setupPlayer() {
 
 async function answer(i) {
   if (st.answered) return;
-  st.answered = true; st.chosen = i;
+  st.answered = true; st.chosen = i; st.result = null;
   const s = st.set, it = s.items[st.item];
   const r = await api("/api/answer", {set_id: s.id, item: s.item_map ? s.item_map[st.item] : st.item, chosen: i, unsure: st.unsure,
                                       cram_id: st.tab === "cram" ? cr.data?.cram?.id : undefined});
-  st.answerId = r.answer_id;
+  st.answerId = r.answer_id; st.result = r;
   st.recent = [s.id, ...st.recent.filter(x => x !== s.id)].slice(0, 6);
   const a = $("#aud");
   if (s.category === "listening" || it.audio_options) {
-    // re-render to reveal question/options text, keep the audio element state
+    // re-render to reveal question/options text (render also draws the result), keep the audio element state
     const wasPlaying = a && !a.paused, t = a ? a.currentTime : 0;
     render();
     const a2 = $("#aud"); if (a2) { a2.currentTime = t; if (wasPlaying) a2.play(); }
-  }
+  } else showResult();
+  $("#post").scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+
+// Marks the options and fills #post for the answered question (st.result).
+function showResult() {
+  const s = st.set, it = s.items[st.item], r = st.result, i = st.chosen;
   document.querySelectorAll(".opt").forEach(b => {
     b.disabled = true;
     const k = +b.dataset.i;
@@ -637,7 +644,6 @@ async function answer(i) {
   if (st.ask.key === askKey() && st.ask.msgs.length) toggleAsk($("#post .askbtn"));   // answered again after undo: keep the chat open
   bindDrop();
   $("#nextBtn").focus({preventScroll: true});
-  $("#post").scrollIntoView({behavior: "smooth", block: "nearest"});
 }
 
 // Everything the audio says, in order: script lines, then (when the choices

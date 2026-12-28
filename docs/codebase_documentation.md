@@ -616,7 +616,7 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
 | Function | Role |
 |---|---|
 | `loadNext` → `render` | Fetches `/api/next` and draws the question card. With nothing to show, it retries every 8 s |
-| `answer(i)` | Posts the answer, colours the options, shows the explanation, transcript, Ask Claude, Undo, Report, Next |
+| `answer(i)`, `showResult` | `answer` posts the answer and keeps the reply in `st.result`; `showResult` colours the options and shows the explanation, transcript, Ask Claude, Undo, Report, Next. `render` calls it again for an answered card, e.g. after coming back from a grammar page |
 | `next`, `undo`, `flag` | Next question, take the answer back, report a problem |
 | `askButton`, `bindAsk`, `toggleAsk`, `sendAsk`, `pollAsk`, `loadAskHistory`, `renderAskLog`, `fmtAnswer` | The Ask Claude panel. `askButton(set_id, item, chosen)` makes a button + panel for any question (study card, mock results); one panel is open at a time and the chat lives in `st.ask`. `keepVisible` scrolls the text box just above the phone keyboard (a smooth `scrollIntoView` made phones jump to the page bottom) |
 | `mtState`, `mtTick`, `mtHtml`, `mtBind`, `mtPaused` | Mock timer: total time and time on the current question, stored per mock in `localStorage.mockTimer` (browser only, not the database). Ticks once a second while the mock question screen is open; gaps over 5 minutes between ticks (closed tab, phone asleep) are not counted. While paused, options/Next/player/keys are blocked (`.paused` on the card). Hiding (`localStorage.mockTimerHidden`) also unpauses |
