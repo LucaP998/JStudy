@@ -96,6 +96,18 @@ _LEN = {  # approximate passage lengths in characters, per level
 }
 
 
+# 情報検索 effort per level: (conditions per item, arithmetic allowed). Real papers mostly ask to pick the
+# matching entry; sums are rare and easy. Generated items used to stack rules until a calculator helped.
+_INFO = {
+    "N5": ("1–2", "No calculation, or adding two small prices."),
+    "N4": ("2", "At most one easy calculation (adding two or three prices)."),
+    "N3": ("2–3", "At most one easy calculation with round numbers (adding prices, or one discount)."),
+    "N2": ("2–3", "Often no calculation; when there is one, a single simple step with round numbers (a sum of "
+                  "two or three fees, or one discount or surcharge)."),
+    "N1": ("3–4", "At most two simple calculation steps with round numbers."),
+}
+
+
 def subtype_desc(level, name, items):
     L = {k: v.get(level, "") for k, v in _LEN.items()}
     d = {
@@ -119,7 +131,13 @@ def subtype_desc(level, name, items):
         "主張理解（長文）": f"one opinion essay of {L['主張']} characters; items on the author's claims and the "
                      "reasoning behind them, ending with the author's main point.",
         "情報検索": f"an information sheet ({L['情報']} characters with line breaks: notice, timetable, price "
-                "list, event guide, rules) plus a short situation; items need searching and combining conditions.",
+                "list, event guide, rules). Each item gives a person's situation and asks what a real 情報検索 asks: "
+                "which entry (course, class, plan, room, time) fits them, what they must do or bring, or how much "
+                f"they pay. The situation gives {_INFO[level][0]} conditions, found in different places of the "
+                "sheet; the sheet also has details that don't apply to this person (that is the trap). "
+                f"{_INFO[level][1]} No chains of rules (e.g. rounding hours up + a sibling discount + meals) and "
+                "no counting deadlines back across weekdays and holidays. A student should solve each item in "
+                "about 2 minutes, in their head.",
         "課題理解": f"N introduces the situation and asks what someone will do (e.g. まず何をしなければなりませんか), "
                 f"a dialogue of {L['会話']} lines, then N repeats the question. 4 text options, audio_options false.",
         "ポイント理解": f"like 課題理解, but the question asks for a reason, feeling or specific point (なぜ, どうして, "
