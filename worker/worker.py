@@ -107,6 +107,11 @@ NARRATOR = 30
 MALE = [13, 11, 21]       # 青山龍星, 玄野武宏, 剣崎雌雄
 FEMALE = [14, 20, 10]     # 冥鳴ひまり, もち子さん, 雨晴はう
 PAUSE_LINE, PAUSE_BLOCK = 0.6, 1.4        # seconds of silence between lines / sections
+# Spoken options (概要理解, 即時応答…), timed like the official N2 sample audio: the number, ~1 s, the option,
+# ~2 s before the next number; ~2 s before the first number (~3 s after a 即時応答 statement).
+OPTION_AFTER_NUMBER, OPTION_AFTER = 1.0, 2.0
+BEFORE_OPTIONS = {"即時応答": 3.0}
+BEFORE_OPTIONS_DEFAULT = 2.0
 # Speaking speed per level, in mora per second from a speaker's first to last sound (short pauses inside
 # a turn included). Measured means of the official JLPT practice audio (Yoshimura et al., JSiSE 2023:
 # N1 7.07, N2 6.76, N3 6.15, N4 5.59, N5 5.05) plus 5%, so practice is a little harder than the exam.
@@ -1091,10 +1096,10 @@ def audio_segments(s):
             reply = female if first == "M" else male
         else:
             reply = NARRATOR
-        segs[-1] = (*segs[-1][:2], PAUSE_BLOCK, None)
+        segs[-1] = (*segs[-1][:2], BEFORE_OPTIONS.get(s.get("subtype"), BEFORE_OPTIONS_DEFAULT), None)
         for k, (n, opt) in enumerate(zip(NUMBERS, item["options"])):
-            segs.append((NARRATOR, n, 0.5, k))
-            segs.append((reply, opt, PAUSE_LINE + 0.4, k))
+            segs.append((NARRATOR, n, OPTION_AFTER_NUMBER, k))
+            segs.append((reply, opt, OPTION_AFTER, k))
     return segs
 
 

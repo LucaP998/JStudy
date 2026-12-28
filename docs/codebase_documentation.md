@@ -492,6 +492,10 @@ No JSON schema is used: the plain-text `result` is stored as the answer. The pag
      - Narrator: style 30.
      - Man: one random voice from `MALE`.
      - Woman: one random voice from `FEMALE`.
+   - Pauses: `PAUSE_LINE` (0.6 s) between lines, `PAUSE_BLOCK` (1.4 s) next to the narrator. Spoken options
+     follow the official N2 sample audio: `BEFORE_OPTIONS` (3 s after a 即時応答 statement, else 2 s), then
+     each number, `OPTION_AFTER_NUMBER` (1 s), the option, `OPTION_AFTER` (2 s). Changing pauses doesn't
+     re-record anything: only sets recorded after the change get them.
    - Furigana markup is stripped (`plain`).
    - `fix_interjections` reshapes ううん ("no": two beats, pitch dip) in the audio query; VOICEVOX reads it
      like うん ("yes").
