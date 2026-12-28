@@ -113,6 +113,55 @@ def save_settings(conn, raw):
     return s
 
 
+# ------------------------------------------------------------ weekly goals (meta 'weekly_goals')
+# Optional targets for each week (Monday to Sunday, local time), off by default. Every answer
+# counts, at any level and in any page (Study, reviews, mock exams, cram). Units: questions, except
+# reading, which counts texts (a passage with several questions is one text).
+GOALS = {   # goal: (question categories it counts, unit)
+    "vocab": (("vocab",), "questions"),
+    "grammar": (("grammar", "order", "textgrammar"), "questions"),
+    "reading": (("reading",), "texts"),
+    "listening": (("listening",), "questions"),
+}
+GOAL_MAX = 1000
+
+
+def get_goals(conn):
+    """{goal: weekly target}; 0 = no goal. All zero means the feature is off."""
+    r = conn.execute("SELECT value FROM meta WHERE key = 'weekly_goals'").fetchone()
+    try:
+        saved = json.loads(r[0]) if r else {}
+    except ValueError:
+        saved = {}
+    return {g: saved[g] if isinstance(saved.get(g), int) and 0 <= saved[g] <= GOAL_MAX else 0 for g in GOALS}
+
+
+def save_goals(conn, raw):
+    raw = raw or {}
+    goals = {}
+    for g in GOALS:
+        v = raw.get(g, 0)
+        if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= GOAL_MAX):
+            raise ValueError(f"Each weekly goal must be a whole number from 0 to {GOAL_MAX}.")
+        goals[g] = v
+    conn.execute("INSERT OR REPLACE INTO meta VALUES ('weekly_goals', ?)", (json.dumps(goals),))
+    return goals
+
+
+def goal_counts(conn, start, end):
+    """{goal: {done, answered, correct}} between two local times ('YYYY-mm-dd HH:MM:SS'), end excluded.
+    done is in the goal's unit; answered/correct count questions (correct = right and not unsure)."""
+    out = {}
+    for g, (cats, unit) in GOALS.items():
+        r = conn.execute(f"""SELECT COUNT(DISTINCT a.set_id) texts, COUNT(*) n,
+                                    COALESCE(SUM(a.correct AND NOT a.unsure), 0) ok
+                             FROM answers a JOIN sets s ON s.id = a.set_id
+                             WHERE a.answered_at >= ? AND a.answered_at < ?
+                             AND s.category IN ({",".join("?" * len(cats))})""", (start, end, *cats)).fetchone()
+        out[g] = {"done": r["texts"] if unit == "texts" else r["n"], "answered": r["n"], "correct": r["ok"]}
+    return out
+
+
 # ------------------------------------------------------------ grammar points (app/grammar/points.json)
 # Every point has a permanent id (g0001…), a form, variants, a kind, a short meaning and its levels.
 # Sets that test a point carry sets.grammar_id: given by Claude when the batch was steered to a list of

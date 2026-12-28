@@ -581,6 +581,41 @@ def stats(conn, level):
             "engine": meta.get("engine"), "usage": json.loads(meta.get("usage") or "{}")}
 
 
+def goals_view(conn, recap=False):
+    """Weekly goals (Monday–Sunday, local time): this week's progress and pace, and last week's
+    results. Pace = the share of the goal due by the end of today (rounded down), so a goal of
+    25 expects 3 by Monday night and 25 by Sunday. recap=True adds last week's Anki activity
+    when the Anki integration is on (it reads a copy of the collection, so only when asked)."""
+    goals = store.get_goals(conn)
+    now_dt = datetime.now()
+    monday = (now_dt - timedelta(days=now_dt.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    weeks = {"this": (monday, monday + timedelta(days=7)), "last": (monday - timedelta(days=7), monday)}
+    day = now_dt.weekday() + 1
+    out = {"goals": goals, "on": any(goals.values()),
+           "units": {g: unit for g, (_, unit) in store.GOALS.items()},
+           "categories": {g: list(cats) for g, (cats, _) in store.GOALS.items()},
+           "now": now_dt.strftime(FMT), "day": day}
+    for key, (a, b) in weeks.items():
+        counts = store.goal_counts(conn, a.strftime(FMT), b.strftime(FMT))
+        w = {"start": a.strftime("%Y-%m-%d"), "end": (b - timedelta(days=1)).strftime("%Y-%m-%d"), "goals": {}}
+        for g, target in goals.items():
+            c = counts[g]
+            item = {**c, "target": target}
+            if target:
+                if key == "this":
+                    pace = target * day // 7
+                    gap = max(pace - c["done"], 0)
+                    if gap and store.GOALS[g][1] == "questions":
+                        gap = min(max(-(-gap // 5) * 5, 5), target - c["done"])   # a round number, at least 5
+                    item.update(pace=pace, behind=c["done"] < pace, suggest=gap)
+                item["met"] = c["done"] >= target
+            w["goals"][g] = item
+        out[key] = w
+    if recap and anki.configured():
+        out["last"]["anki"] = anki.period(*weeks["last"])
+    return out
+
+
 def grammar_list(conn, level):
     """The level's grammar points with the student's results on each."""
     st = store.grammar_stats(conn)
@@ -716,6 +751,9 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 r = grammar_view(conn, q.get("id", ""))
             self.send_json(r or {"error": "not found"}, 200 if r else 404)
+        elif url.path == "/api/goals":
+            with db() as conn:
+                self.send_json(goals_view(conn, q.get("recap") == "1"))
         elif url.path == "/api/stats":
             with db() as conn:
                 self.send_json(stats(conn, store.current_level(conn)))
@@ -848,6 +886,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(store.save_settings(conn, body))
                 except ValueError as exc:
                     return self.send_json({"error": str(exc)}, 400)
+            elif path == "/api/goals":
+                try:
+                    store.save_goals(conn, body)
+                except ValueError as exc:
+                    return self.send_json({"error": str(exc)}, 400)
+                self.send_json(goals_view(conn))
             elif path == "/api/ask":
                 text = str(body.get("question", "")).strip()
                 if not text:

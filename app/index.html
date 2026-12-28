@@ -246,6 +246,35 @@ tr.running td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
   font-size: 20px; line-height: 1; cursor: pointer; padding: 0; }
 .bub.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
 @media (max-width: 480px) { .mockopts { grid-template-columns: 1fr; } }
+/* weekly goals: a row under the Study chips (panel on wide screens, meters on phones), a card on Profile, a form in Settings */
+.goals a { cursor: pointer; color: var(--ink); text-decoration: none; min-width: 0; }
+.goals b { font-weight: 600; }
+.goals .gh { display: flex; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.goals .gh span { text-transform: none; letter-spacing: 0; }
+.goals .gn { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.goals .gbar { overflow: hidden; }
+.goals .gbar i { display: block; height: 100%; background: var(--accent); }
+.goals .behind .gbar i { background: #d9a200; }
+.goals .met .gbar i { background: var(--ok); } .goals .met .gn { color: var(--ok); }
+.gC { background: color-mix(in srgb, var(--accent) 7%, var(--bg)); border-radius: 6px; padding: 7px 10px; display: grid; gap: 3px; }
+.gC .gh { justify-content: space-between; }
+.gC a { display: grid; grid-template-columns: 3em 1fr 4.2em; align-items: center; gap: 10px; font-size: 13px; }
+.gC .gn { text-align: right; }
+.gC .gbar { height: 6px; background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 1px; }
+.gA { display: none; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 2px; }
+.gA .gh { margin-bottom: 4px; }
+.gAcols { display: grid; gap: 14px; }
+.gA a { display: grid; gap: 4px; }
+.gAt { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; gap: 6px; }
+.gA .gbar { height: 3px; background: var(--line); }
+@media (max-width: 480px) { .gC { display: none; } .gA { display: block; } }
+.goallist { display: grid; gap: 12px; }
+.goalline { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
+.goalline .bar-acc { grid-column: 1 / -1; height: 8px; }
+.goalline .bar-acc i.behind { background: #d9a200; }
+.goalform { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.goalform label { font-size: 13px; color: var(--muted); display: grid; gap: 4px; }
+.goalform input { width: 100%; }
 /* Grammar encyclopedia */
 .gsearch { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
   color: var(--ink); font: inherit; }
@@ -409,15 +438,22 @@ function renderModes() {
     ...Object.entries(CATS).map(([k, v]) => [k, v + (s ? `<span class="n">${s.categories[k].unseen}</span>` : "")])];
   const chip = ([k, v]) => `<button data-mode="${k}" class="${k === st.mode ? "on" : ""}">${v}</button>`;
   $("#modes").innerHTML = `<div class="chiprow">${modes.slice(0, 2).map(chip).join("")}</div>
-    <div class="chiprow">${modes.slice(2).map(chip).join("")}</div>`;
-  $("#modes").querySelectorAll("button").forEach(b => b.onclick = () => {
+    <div class="chiprow">${modes.slice(2).map(chip).join("")}</div>${goalRow()}`;
+  $("#modes").querySelectorAll("[data-goalmode]").forEach(b => {
+    b.onclick = () => {
+      if (b.dataset.goalmode === st.mode && st.set) return;
+      st.mode = localStorage.mode = b.dataset.goalmode; renderModes(); st.set = null; loadNext();
+    };
+    b.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); b.onclick(); } };
+  });
+  $("#modes").querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
     if (b.dataset.mode === st.mode && st.set) return;   // already there: keep the current question
     st.mode = localStorage.mode = b.dataset.mode; renderModes(); st.set = null; loadNext();
   });
 }
 
 async function refreshStats() {
-  st.stats = await api("/api/stats");
+  [st.stats] = await Promise.all([api("/api/stats"), refreshGoals()]);
   // An automatic batch left over from the previous level can't be interrupted: say so instead of
   // showing its note. Requests and mock jobs for another level are wanted, so their note stays.
   const run = (st.stats.queue || []).find(j => j.status === "running");
@@ -1549,6 +1585,79 @@ function bindSettings() {
 }
 
 // Settings → Anki: read-only status of the optional Anki integration (ANKI_COLLECTION, see README).
+// ------------------------------------------------------------ weekly goals (Settings → Weekly goals; off until set)
+const GOAL_LABELS = {vocab: "語彙", grammar: "文法", reading: "読解", listening: "聴解"};
+const GOAL_HELP = {vocab: "questions", grammar: "questions, with 組み立て and 文章の文法", reading: "texts (a passage counts once)",
+                   listening: "questions"};
+const goalOrder = g => Object.keys(GOAL_LABELS).filter(k => g.goals[k]);
+const daysLeft = g => 7 - g.day;
+const goalPct = x => Math.min(100, Math.round(100 * x.done / x.target));
+async function refreshGoals() {
+  const r = await api("/api/goals");
+  if (!r.error) st.goals = r;
+}
+// Study: one small row under the section chips; a tap opens that section.
+// Study: under the section chips. Wide screens get a panel with one row per goal (.gC),
+// phones a single line of small meters (.gA); CSS shows one of the two. A tap opens that section.
+function goalRow() {
+  const g = st.goals;
+  if (!g?.on) return "";
+  const left = daysLeft(g) ? `${daysLeft(g)} day${daysLeft(g) > 1 ? "s" : ""} left` : "last day";
+  const ks = goalOrder(g), x = k => g.this.goals[k];
+  const cls = k => x(k).met ? "met" : x(k).behind ? "behind" : "pace";
+  const attrs = k => `role="button" tabindex="0" class="${cls(k)}" data-goalmode="${g.categories[k][0]}"
+    title="${x(k).met ? "Goal reached" : x(k).behind ? `Behind pace: ${x(k).pace} expected by tonight` : "On pace"} · ${esc(GOAL_HELP[k])}"`;
+  const num = k => `${x(k).met ? "✓ " : ""}${x(k).done}/${x(k).target}`;
+  const bar = k => `<span class="gbar"><i style="width:${goalPct(x(k))}%"></i></span>`;
+  return `<div class="goals gC"><div class="gh">This week<span>${left}</span></div>
+      ${ks.map(k => `<a ${attrs(k)}><b>${GOAL_LABELS[k]}</b>${bar(k)}<span class="gn">${num(k)}</span></a>`).join("")}</div>
+    <div class="goals gA"><div class="gh">This week<span>&nbsp;· ${left}</span></div>
+      <div class="gAcols" style="grid-template-columns:repeat(${ks.length},1fr)">
+      ${ks.map(k => `<a ${attrs(k)}><span class="gAt"><b>${GOAL_LABELS[k]}</b><span class="gn">${num(k)}</span></span>${bar(k)}</a>`).join("")}</div></div>`;
+}
+// Profile: the same numbers, larger, with last week's result.
+function goalsCard() {
+  const g = st.goals;
+  if (!g?.on) return "";
+  const last = goalOrder(g).map(k => { const x = g.last.goals[k]; return `${GOAL_LABELS[k]} ${x.done}/${x.target}${x.met ? " ✓" : ""}`; }).join(" · ");
+  return `<div class="card"><h2>This week <span class="muted" style="font-weight:400">${daysLeft(g) ? `${daysLeft(g)} day${daysLeft(g) > 1 ? "s" : ""} left` : "last day"}</span></h2>
+    <div class="goallist">${goalOrder(g).map(k => { const x = g.this.goals[k], acc = pct(x.correct, x.answered);
+      return `<div class="goalline"><span><b>${GOAL_LABELS[k]}</b> <span class="muted">${x.done} of ${x.target} ${g.units[k]}${acc === null ? "" : ` · ${acc}% correct`}</span></span>
+        <span class="muted">${x.met ? '<span style="color:var(--ok)">✓ done</span>' : x.behind ? `${x.suggest} to catch up` : "on pace"}</span>
+        <div class="bar-acc"><i class="${x.met ? "" : x.behind ? "behind" : ""}" style="width:${goalPct(x)}%;${x.met ? "background:var(--ok)" : x.behind ? "" : "background:var(--accent)"}"></i></div></div>`; }).join("")}</div>
+    <p class="muted" style="margin:12px 0 0">Last week: ${last}</p></div>`;
+}
+// Settings: the targets. 0 = no goal for that section; all 0 turns the feature off.
+function goalsSettingsCard() {
+  const saved = st.goals?.goals || {}, d = st.goalsDraft || saved;
+  const dirty = JSON.stringify(d) !== JSON.stringify(saved);
+  return `<div class="card"><h2>Weekly goals</h2>
+    <p class="muted" style="margin-top:0">How much to do each week (Monday to Sunday), in any page and at any level. Your progress shows
+      under the Study sections and on Profile. 0 = no goal; leave all at 0 to turn this off.</p>
+    <div class="goalform">${Object.entries(GOAL_LABELS).map(([k, l]) => `<label>${l} <span>${esc(GOAL_HELP[k])}</span>
+      <input type="number" min="0" max="1000" step="1" inputmode="numeric" data-goal="${k}" value="${d[k] ?? 0}"
+        autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other"></label>`).join("")}</div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
+      <button type="button" class="next" id="goalSave" style="margin:0;flex:0 0 auto;padding-inline:22px" ${dirty ? "" : "disabled"}>Save</button>
+      <span class="muted" id="goalState">${dirty ? "Unsaved changes" : ""}</span></div></div>`;
+}
+function bindGoals() {
+  const inputs = document.querySelectorAll("[data-goal]");
+  const read = () => Object.fromEntries([...inputs].map(el => [el.dataset.goal, Math.max(0, Math.min(1000, Math.round(+el.value || 0)))]));
+  inputs.forEach(el => el.oninput = () => {
+    st.goalsDraft = read();
+    const dirty = JSON.stringify(st.goalsDraft) !== JSON.stringify(st.goals?.goals || {});
+    $("#goalSave").disabled = !dirty; $("#goalState").textContent = dirty ? "Unsaved changes" : "";
+  });
+  $("#goalSave").onclick = async () => {
+    const r = await api("/api/goals", read());
+    if (r.error) return toast(r.error);
+    st.goals = r; st.goalsDraft = null;
+    toast(r.on ? "Saved. Your weekly goals show on Study and Profile." : "Weekly goals turned off.");
+    renderModes(); renderStats();
+  };
+}
+
 async function showAnki() {
   const r = await api("/api/anki/today"), el = $("#ankiStatus");
   if (!el) return;
@@ -1563,6 +1672,7 @@ function liveParts(s) {
   const workerOn = s.worker_seen && (Date.now() - new Date(s.worker_seen.replace(" ", "T"))) < 90000;
   const tp = pct(s.today.correct, s.today.answered);
   return {
+    goals: goalsCard(),
     warn: s.worker_warning ? `<div class="card" style="background:var(--warn-bg)"><b>⚠ Claude</b><p style="margin:4px 0 0">${esc(s.worker_warning)}</p></div>` : "",
     kpis: `<div class="card"><div class="kpis">
     <div class="kpi"><div class="v">${s.today.answered}</div><div class="l">answered today</div></div>
@@ -1620,8 +1730,10 @@ async function renderStats() {
   $("#main").innerHTML = `<h2 class="pagetitle">${P ? "Profile" : "Settings"}</h2>
   ${S ? live(L, "warn") : ""}
   ${P ? live(L, "kpis") : ""}
+  ${P ? live(L, "goals") : ""}
   ${S ? live(L, "usage") : ""}
-  ${S ? `<div class="card"><h2>Anki</h2><p class="muted" id="ankiStatus" style="margin:0">Checking…</p></div>` : ""}
+  ${S ? `<div class="card"><h2>Anki</h2><p class="muted" id="ankiStatus" style="margin:0">Checking…</p></div>
+  ${goalsSettingsCard()}` : ""}
   ${P ? `${live(L, "sections")}
   <div class="card"><h2>About you</h2>
     <p class="muted" style="margin-top:0">Claude reads this with every batch and adapts the questions to it: your background, strong and
@@ -1649,7 +1761,7 @@ async function renderStats() {
   ${S ? `${settingsCard()}
   <p class="muted" style="text-align:center">Questions written by Claude. Voices: VOICEVOX:No.7, 青山龍星, 玄野武宏, 剣崎雌雄,
     冥鳴ひまり, もち子さん, 雨晴はう. Icon: Yuji Syuku font (SIL OFL).</p>` : ""}`;
-  if (S) { bindSettings(); bindGenerate(s); showAnki(); }
+  if (S) { bindSettings(); bindGoals(); bindGenerate(s); showAnki(); }
   if (P) bindProfile();
 }
 

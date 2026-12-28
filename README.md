@@ -48,6 +48,9 @@ couch over your home network.
 - **Ask Claude** after answering: type a follow-up question ("why not option 2?", "can I also
   say …?") and Claude answers knowing the question, the passage or audio script, the right answer
   and the one you picked.
+- **Weekly goals** (optional): how many 語彙, 文法 and 聴解 questions and 読解 texts to do each week. Progress shows
+  under the Study sections (a tap opens that section) and on Profile, with an "on pace / behind" mark;
+  `GET /api/goals` gives the same numbers to a reminder bot.
 - **Furigana** off, on tap, or always on; stats per section, undo for mis-taps, installable on the phone
   home screen.
 - **Claude usage meter**: your subscription's 5-hour and weekly usage in the header, and automatic
@@ -126,7 +129,8 @@ After a change, run `docker compose up -d` and `systemctl --user restart jstudy-
 ### Anki (optional)
 
 JStudy can read your Anki reviews, read-only. Today it shows how many reviews you did in the current Anki day
-(☰ → *Settings* → *Anki*, and `GET /api/anki/today`, handy for a "did I study today?" reminder). Point it at an
+(☰ → *Settings* → *Anki*, and `GET /api/anki/today`, handy for a "did I study today?" reminder), and
+`GET /api/goals?recap=1` adds last week's Anki reviews, new cards and retention to the weekly-goals numbers. Point it at an
 Anki collection file, for example the one a [self-hosted Anki sync server](https://docs.ankiweb.net/sync-server.html)
 keeps for your user (`<SYNC_BASE>/<user>/collection.anki2`). Create `compose.override.yaml` next to
 `compose.yaml` (git-ignored; Docker Compose merges it in automatically):
@@ -161,6 +165,9 @@ mistakes, especially in explanations.
   isn't used), then type your answers into the answer sheet on the Mock exam page.
 - **📚 Cram** (☰ menu): a topic and 10, 20 or 30 questions. Suggestions come from your recent mistakes;
   *Cram again* makes new questions on the same topic.
+- **Weekly goals** (☰ → *Settings* → *Weekly goals*): set a number per section, 0 = no goal. Weeks run Monday
+  to Sunday; every answer counts, at any level and on any page (reviews, mocks and cram too). "Behind" means
+  under the goal's share for the days so far (25 a week expects 3 by Monday night, 7 by Tuesday…).
 - **Level badge** (next to the title): switch between N5 and N1.
 - **☰ menu** (top right) switches between *Study* (also: tap the JStudy logo), *Mock exam*, *Cram*, *Profile* (today's numbers, accuracy per
   section, recent mistakes, *About you*) and *Settings* (Claude usage, *Generate more*, the

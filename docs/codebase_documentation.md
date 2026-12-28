@@ -205,6 +205,7 @@ list, worker steering). Nothing else in the app shows them.
 |---|---|---|
 | `level` | web | The level the student picked (`store.current_level`) |
 | `settings` | web | JSON of the in-app preferences (section 7) |
+| `weekly_goals` | web | JSON of the weekly goals, `{vocab, grammar, reading, listening}` (section 7) |
 | `learner_profile` | web | The *About you* text, added to every generation prompt |
 | `last_active` | web | Heartbeat: last time the page asked for a question or answered |
 | `worker_seen` | worker | Last worker pass. The page shows "Worker offline" if it is old |
@@ -246,6 +247,8 @@ A `ThreadingHTTPServer` with one `Handler` class:
 | `GET /audio/<file>.mp3` | Listening audio, with HTTP Range support (iOS Safari needs it) |
 | `GET /api/next?mode=&exclude=` | Next set to show. `mode` is `mix`, `review` or a category. `exclude` is the recently shown set ids |
 | `GET /api/anki/today` | Optional Anki integration: `{configured, reviews_today, cards_today, day_start, last_change}`, or `{configured: false}` / `{configured: true, error}`. Counts revlog rows since Anki's day start (`rollover` hour, default 4), leaving out manual reschedules (ease 0, type 4). Reads a copy of the collection + WAL in a temp folder, cached 30 s |
+| `GET /api/goals?recap=` | Weekly goals (`goals_view`): `{goals, on, units, categories, now, day, this, last}`. `this`/`last` = `{start, end, goals: {goal: {done, answered, correct, target, met, pace?, behind?, suggest?}}}`; `pace` = `target × day ÷ 7` rounded down (day 1 = Monday), `suggest` = what catches up, rounded up to 5 questions. `recap=1` adds `last.anki` (`anki.period`: reviews, days, new, retention) when the Anki integration is on |
+| `POST /api/goals` | `{vocab, grammar, reading, listening}` (whole numbers 0–1000, 0 = no goal) → saved in `meta.weekly_goals`, returns the new `/api/goals` |
 | `POST /api/answer` | `{set_id, item, chosen, unsure, mock_id?, cram_id?}` → `{correct, answer, answer_id}` |
 | `POST /api/undo` | `{answer_id}`: deletes the latest answer, only if under 10 minutes old |
 | `POST /api/flag` | `{set_id, note}`: "Report a problem", sets status `flagged` |
@@ -555,6 +558,13 @@ in `store.clean_settings`, defaults in `store.DEFAULT_SETTINGS`:
 
 Both processes read them fresh from the database, so changes apply right away.
 
+**Weekly goals** (☰ → Settings → Weekly goals) are kept apart, in `meta.weekly_goals`
+(`store.get_goals`/`save_goals`; all 0 = off, the default). `store.GOALS` maps each goal to the categories it
+counts and its unit: `grammar` counts grammar, order and textgrammar questions; `reading` counts texts
+(distinct sets), the others questions. `store.goal_counts` counts every answer in the time range, at any level
+and from any page. The page shows them in `goalRow` (Study: a panel `.gC` on wide screens, one line of meters
+`.gA` on phones ≤480 px, switched by CSS), `goalsCard` (Profile, live part `goals`) and `goalsSettingsCard`.
+
 **Machine settings** go in `.env`: port, bind address, uid/gid, claude path, VOICEVOX URL and whether
 to manage it. Docker Compose reads it for the web container. The worker reads it itself (`load_env`;
 real environment variables win). A change needs `docker compose up -d` and a worker restart.
@@ -577,6 +587,7 @@ content is rendered as HTML strings into `#main`, then event handlers are bound.
   - `answered`, `unsure`, `chosen`: the current answer.
   - `recent`: set ids not to repeat right away.
   - `stats`: the last `/api/stats` result.
+  - `goals`: the last `/api/goals` result (fetched with the stats, `refreshGoals`); `goalsDraft`: unsaved goal inputs.
   - `speed`: audio playback speed.
   - `gen`: the "Generate more" form.
   - `ask`: the Ask Claude chat for the current question.
